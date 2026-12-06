@@ -3357,6 +3357,20 @@ Eigen::Matrix2d MacroscopicGeometryConfig::computeMacroscopicF(double alpha) con
     return F;
 }
 
+Eigen::Vector2d MacroscopicGeometryConfig::computeAffineOrigin() const {
+    bool use_center_origin = false;
+    for (const auto& rule : boundary_rules) {
+        if (!rule.enabled) continue;
+        if (rule.kind == BoundaryConditionKind::AffineDeformation && affineRuleUsesCenterOrigin(rule)) {
+            use_center_origin = true;
+            break;
+        }
+    }
+    return use_center_origin
+        ? Eigen::Vector2d(x_min + 0.5 * Lx, y_min + 0.5 * Ly)
+        : Eigen::Vector2d(x_min, y_min);
+}
+
 void MacroscopicGeometryConfig::applyLoadStep(
     std::vector<Point2D>& current_points,
     const std::vector<Point2D>& points_ref,
@@ -3377,17 +3391,7 @@ void MacroscopicGeometryConfig::applyLoadStep(
     Eigen::Matrix2d dF_macro = hasTorsionDrivenNodes()
         ? Eigen::Matrix2d(F_macro_alpha - computeMacroscopicF(alpha - dalpha))
         : Eigen::Matrix2d(computeMacroscopicF(dalpha) - Eigen::Matrix2d::Identity());
-    bool use_center_origin = false;
-    for (const auto& rule : boundary_rules) {
-        if (!rule.enabled) continue;
-        if (rule.kind == BoundaryConditionKind::AffineDeformation && affineRuleUsesCenterOrigin(rule)) {
-            use_center_origin = true;
-            break;
-        }
-    }
-    Eigen::Vector2d origin = use_center_origin
-        ? Eigen::Vector2d(x_min + 0.5 * Lx, y_min + 0.5 * Ly)
-        : Eigen::Vector2d(x_min, y_min);
+    Eigen::Vector2d origin = computeAffineOrigin();
 
     if (is_first_step) {
         if (std::abs(alpha) > 1e-12) {

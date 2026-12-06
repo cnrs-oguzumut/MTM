@@ -46,7 +46,7 @@ public:
         double lattice_angle_rad = 0.0;
         Eigen::Matrix2d A0 = Eigen::Matrix2d::Identity();
 
-        // Indexed parallel to valid initialized elements in userData->active_elements
+        // Indexed by original element index [0 .. elements.size()-1]
         std::vector<Eigen::Vector2i> element_burgers_int;
         std::vector<Eigen::Vector2d> element_burgers_vec;
         std::vector<double> element_burgers_mag;

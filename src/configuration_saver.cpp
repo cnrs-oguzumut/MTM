@@ -1655,14 +1655,15 @@ void ConfigurationSaver::writeToVTKFile(
     DefectAnalysis::BurgersCircuitResult burgers =
         DefectAnalysis::computeBurgersCircuits(userData);
 
-    // Element Burgers Magnitude (in units of a0)
+    // Element Burgers Magnitude (in units of a0), aligned with element_indices
     file << "SCALARS ElementBurgersMagnitude float 1\n";
     file << "LOOKUP_TABLE default\n";
     std::vector<float> elem_burgers_mag_buf;
     elem_burgers_mag_buf.reserve(valid_elements);
-    for (int i = 0; i < valid_elements; ++i) {
-        double val = (i < static_cast<int>(burgers.element_burgers_mag.size()))
-                         ? burgers.element_burgers_mag[i]
+    for (size_t elem_idx : element_indices) {
+        if (elem_idx >= elements.size() || !elements[elem_idx].isInitialized()) continue;
+        double val = (elem_idx < burgers.element_burgers_mag.size())
+                         ? burgers.element_burgers_mag[elem_idx]
                          : 0.0;
         elem_burgers_mag_buf.push_back(vtk_swap_float(static_cast<float>(val)));
     }
@@ -1670,14 +1671,15 @@ void ConfigurationSaver::writeToVTKFile(
                elem_burgers_mag_buf.size() * sizeof(float));
     file << "\n";
 
-    // Element Burgers Vector (bx, by, 0 in units of a0)
+    // Element Burgers Vector (bx, by, 0 in units of a0), aligned with element_indices
     file << "VECTORS ElementBurgersVector float\n";
     std::vector<float> elem_burgers_vec_buf;
     elem_burgers_vec_buf.reserve(valid_elements * 3);
-    for (int i = 0; i < valid_elements; ++i) {
+    for (size_t elem_idx : element_indices) {
+        if (elem_idx >= elements.size() || !elements[elem_idx].isInitialized()) continue;
         Eigen::Vector2d bvec =
-            (i < static_cast<int>(burgers.element_burgers_vec.size()))
-                ? burgers.element_burgers_vec[i]
+            (elem_idx < burgers.element_burgers_vec.size())
+                ? burgers.element_burgers_vec[elem_idx]
                 : Eigen::Vector2d::Zero();
         elem_burgers_vec_buf.push_back(vtk_swap_float(static_cast<float>(bvec.x())));
         elem_burgers_vec_buf.push_back(vtk_swap_float(static_cast<float>(bvec.y())));
@@ -2283,15 +2285,16 @@ void ConfigurationSaver::writeToVTK_DefectAnalysis(
     DefectAnalysis::BurgersCircuitResult burgers =
         DefectAnalysis::computeBurgersCircuits(userData);
 
-    // --- Write Cell Data (Element Burgers Vectors) ---
+    // --- Write Cell Data (Element Burgers Vectors, aligned with element_indices) ---
     file << "\nCELL_DATA " << valid_elements << "\n";
     file << "SCALARS ElementBurgersMagnitude float 1\n";
     file << "LOOKUP_TABLE default\n";
     std::vector<float> elem_burgers_mag_buf;
     elem_burgers_mag_buf.reserve(valid_elements);
-    for (int i = 0; i < valid_elements; ++i) {
-        double val = (i < static_cast<int>(burgers.element_burgers_mag.size()))
-                         ? burgers.element_burgers_mag[i]
+    for (size_t elem_idx : element_indices) {
+        if (elem_idx >= elements.size() || !elements[elem_idx].isInitialized()) continue;
+        double val = (elem_idx < burgers.element_burgers_mag.size())
+                         ? burgers.element_burgers_mag[elem_idx]
                          : 0.0;
         elem_burgers_mag_buf.push_back(vtk_swap_float(static_cast<float>(val)));
     }
@@ -2302,10 +2305,11 @@ void ConfigurationSaver::writeToVTK_DefectAnalysis(
     file << "VECTORS ElementBurgersVector float\n";
     std::vector<float> elem_burgers_vec_buf;
     elem_burgers_vec_buf.reserve(valid_elements * 3);
-    for (int i = 0; i < valid_elements; ++i) {
+    for (size_t elem_idx : element_indices) {
+        if (elem_idx >= elements.size() || !elements[elem_idx].isInitialized()) continue;
         Eigen::Vector2d bvec =
-            (i < static_cast<int>(burgers.element_burgers_vec.size()))
-                ? burgers.element_burgers_vec[i]
+            (elem_idx < burgers.element_burgers_vec.size())
+                ? burgers.element_burgers_vec[elem_idx]
                 : Eigen::Vector2d::Zero();
         elem_burgers_vec_buf.push_back(vtk_swap_float(static_cast<float>(bvec.x())));
         elem_burgers_vec_buf.push_back(vtk_swap_float(static_cast<float>(bvec.y())));

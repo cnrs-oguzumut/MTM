@@ -11,10 +11,13 @@
 #include "../include/geometry/MacroscopicGeometry.h"
 #include "../include/interatomic/inter_atomic.h"
 #include "../include/lattice_energy/EnergyFunctions.h"
+#include "../include/lattice_energy/ReferenceFrame.h"
 #include "../include/lattice_energy/SquareLatticeCalculator.h"
 #include "../include/mesh/MeshGenerator.h"
 #include "../include/mesh/Remesher.h"
 #include "../include/output/configuration_saver.h"
+#include "../include/defects/Defectanalysis.h"
+#include "../include/experiments/common_simulation_helpers.h"
 
 static void test_polygon_ray_casting_and_cutouts() {
     MacroscopicGeometryConfig geo;
@@ -618,6 +621,99 @@ static void test_gb_tangential_shift_candidates() {
 
 void run_triangular_reference_tests();
 
+static void test_burgers_circuit_indexing_and_polycrystal() {
+    MacroscopicGeometryConfig cfg;
+    cfg.enabled = true;
+    cfg.outer_shape = OuterDomainShapeType::Disk;
+    cfg.disk_radius = 0.45;
+    cfg.microstructure.mode = MicrostructureMode::Bicrystal;
+    cfg.microstructure.gb_cx = 0.5;
+    cfg.microstructure.gb_cy = 0.5;
+    cfg.microstructure.gb_angle_deg = 0.0;
+    cfg.microstructure.theta1_deg = -15.0;
+    cfg.microstructure.theta2_deg = +15.0;
+    cfg.microstructure.min_seam_distance_a0 = 0.55;
+    cfg.microstructure.seam_resolution = SeamOverlapResolution::MergeMidpoint;
+    cfg.microstructure.max_gb_edge_a0 = 2.6;
+
+    BoundaryZoneRule rim;
+    rim.enabled = true;
+    rim.region = BoundaryRegionType::OuterPerimeter;
+    rim.kind = BoundaryConditionKind::AffineDeformation;
+    rim.thickness_a0 = 2.0;
+    cfg.boundary_rules = {rim};
+
+    const double a0 = 1.0;
+    auto [raw_pts, domain] = cfg.generateMicrostructureLattice("square", 30, 30, a0, 0.0, 3);
+    cfg.setPhysicalBoundsFromPoints(raw_pts, a0);
+    std::vector<Point2D> pts = cfg.carveLatticePoints(raw_pts, a0);
+    assert(!pts.empty());
+
+    std::vector<std::pair<int, int>> interior_map, full_map;
+    std::vector<int> bc_role;
+    std::vector<Eigen::Vector2d> bc_vel;
+    cfg.buildBoundaryDOFs(pts, interior_map, full_map, bc_role, bc_vel);
+    assert(interior_map.size() < full_map.size());
+
+    const std::array<double, 2> offsets = {a0, a0};
+    auto [orig_map, trans_map] = MeshGenerator::create_domain_maps(pts.size(), domain, offsets);
+    Point2D dims_pt(domain.size_x, domain.size_y);
+    AdaptiveMesher mesher(dims_pt, offsets, orig_map, trans_map, full_map, 1e-6 * a0 * a0, false);
+    mesher.setUsePeriodicCopies(false);
+    AdaptiveMesher::setGlobalGeometryFilter(&cfg, &pts);
+
+    alglib::real_1d_array x;
+    const int n_vars = static_cast<int>(interior_map.size());
+    x.setlength(2 * n_vars);
+    map_points_to_solver_array(x, pts, interior_map, n_vars);
+
+    std::function<double(double)> pot = square_energy;
+    std::function<double(double)> dpot = square_energy_der;
+    ReferenceSetup setup = make_reference_setup("square", 3, a0, 2.5, pot);
+    auto [elems, active] = mesher.createMesh(pts, x, Eigen::Matrix2d::Identity(), &setup.dndx);
+    AdaptiveMesher::setGlobalGeometryFilter(nullptr, nullptr);
+    assert(!elems.empty());
+    assert(active.size() < elems.size()); // Outer clamped triangles inactive -> exposes index shift bug
+
+    for (auto& el : elems) {
+        el.set_dof_mapping(full_map);
+        el.set_reference_mesh(pts);
+        el.setExternalDeformation(Eigen::Matrix2d::Identity());
+    }
+
+    UserData ud(pts, elems, *setup.calc, pot, dpot, setup.zero, a0,
+                Eigen::Matrix2d::Identity(), interior_map, full_map, active, false);
+    ud.macro_geom_ptr = &cfg;
+
+    const DefectAnalysis::BurgersCircuitResult burgers = DefectAnalysis::computeBurgersCircuits(&ud);
+    assert(burgers.element_burgers_mag.size() == elems.size());
+    assert(burgers.element_burgers_vec.size() == elems.size());
+
+    const double seam_x = cfg.x_min + 0.5 * cfg.Lx;
+    size_t interior_grain_checked = 0;
+    size_t seam_nonzero = 0;
+    for (size_t e = 0; e < elems.size(); ++e) {
+        const auto& el = elems[e];
+        if (!el.isInitialized()) continue;
+        const int n0 = el.getNodeIndex(0), n1 = el.getNodeIndex(1), n2 = el.getNodeIndex(2);
+        const int g0 = pts[n0].grain_id, g1 = pts[n1].grain_id, g2 = pts[n2].grain_id;
+        const bool same_grain = (g0 == g1 && g1 == g2);
+        const double cx = (pts[n0].coord.x() + pts[n1].coord.x() + pts[n2].coord.x()) / 3.0;
+        if (same_grain && std::abs(cx - seam_x) > 3.0) {
+            // Deep inside each rotated grain (-15 deg and +15 deg), no false Burgers defects
+            assert(burgers.element_burgers_mag[e] == 0.0);
+            interior_grain_checked++;
+        } else if (!same_grain && burgers.element_burgers_mag[e] > 0.5) {
+            seam_nonzero++;
+        }
+    }
+    assert(interior_grain_checked > 50);
+    assert(seam_nonzero > 0);
+    std::cout << "[PASS] Multi-grain Burgers circuit elem_idx alignment & per-grain frame ("
+              << interior_grain_checked << " clean interior tris, " << seam_nonzero
+              << " GB core tris) verified." << std::endl;
+}
+
 int main() {
     // Test square lattice generation
     int nx = 2;
@@ -652,6 +748,7 @@ int main() {
     test_square_calculator_dynamic_cutoff();
     test_gb_tangential_shift_candidates();
     run_triangular_reference_tests();
+    test_burgers_circuit_indexing_and_polycrystal();
 
     std::cout << "All tests passed!" << std::endl;
     return 0;

@@ -52,7 +52,15 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
 
   const auto &points = userData->points;
   const auto &elements = userData->elements;
-  const auto &active_elements = userData->active_elements;
+  const bool use_all_elements =
+      (userData->macro_geom_ptr != nullptr && userData->macro_geom_ptr->enabled);
+  std::vector<size_t> elem_list;
+  if (use_all_elements) {
+    elem_list.resize(elements.size());
+    for (size_t idx = 0; idx < elements.size(); ++idx) elem_list[idx] = idx;
+  } else {
+    elem_list = userData->active_elements;
+  }
   const size_t num_points = points.size();
 
   result.nodal_burgers_int.assign(num_points, Eigen::Vector2i::Zero());
@@ -60,7 +68,7 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
   result.nodal_burgers_mag.assign(num_points, 0.0);
   result.filtered_coordination.assign(num_points, 6);
 
-  if (num_points == 0 || active_elements.empty()) {
+  if (num_points == 0 || elem_list.empty()) {
     return result;
   }
 
@@ -70,6 +78,7 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
   }
 
   struct TriInfo {
+    size_t elem_idx = 0;
     int nodes[3];
     Eigen::Vector2d trans[3];
     Eigen::Vector2d pos[3];
@@ -78,14 +87,14 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
   };
 
   std::vector<TriInfo> valid_tris;
-  valid_tris.reserve(active_elements.size());
+  valid_tris.reserve(elem_list.size());
 
   std::vector<double> shortest_edges;
   std::vector<double> aspect_ratios;
-  shortest_edges.reserve(active_elements.size());
-  aspect_ratios.reserve(active_elements.size());
+  shortest_edges.reserve(elem_list.size());
+  aspect_ratios.reserve(elem_list.size());
 
-  for (size_t elem_idx : active_elements) {
+  for (size_t elem_idx : elem_list) {
     if (elem_idx >= elements.size())
       continue;
     const auto &element = elements[elem_idx];
@@ -93,6 +102,7 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
       continue;
 
     TriInfo tri;
+    tri.elem_idx = elem_idx;
     bool valid_indices = true;
     for (int k = 0; k < 3; ++k) {
       tri.nodes[k] = element.getNodeIndex(k);
@@ -135,9 +145,9 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
   }
 
   const size_t num_valid_tris = valid_tris.size();
-  result.element_burgers_int.assign(num_valid_tris, Eigen::Vector2i::Zero());
-  result.element_burgers_vec.assign(num_valid_tris, Eigen::Vector2d::Zero());
-  result.element_burgers_mag.assign(num_valid_tris, 0.0);
+  result.element_burgers_int.assign(elements.size(), Eigen::Vector2i::Zero());
+  result.element_burgers_vec.assign(elements.size(), Eigen::Vector2d::Zero());
+  result.element_burgers_mag.assign(elements.size(), 0.0);
 
   if (num_valid_tris == 0 || shortest_edges.empty()) {
     return result;
@@ -158,17 +168,38 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
   bool is_square = (median_ratio > 1.20);
   int sym_p = is_square ? 4 : 6;
 
-  // Estimate global crystal orientation angle theta0 from nearest-neighbor bonds
+  // Estimate global + per-grain crystal orientation angles from nearest-neighbor bonds
   double cos_sum = 0.0;
   double sin_sum = 0.0;
+  std::map<int, std::pair<double, double>> grain_bond_cs;
+  std::map<int, double> grain_theta_rad;
+  bool has_multi_grain = false;
+  const int first_gid = points[0].grain_id;
+  for (const auto &pt : points) {
+    if (pt.grain_id != first_gid || std::abs(pt.grain_theta_deg) > 1e-6) {
+      has_multi_grain = true;
+    }
+    if (grain_theta_rad.find(pt.grain_id) == grain_theta_rad.end()) {
+      grain_theta_rad[pt.grain_id] = pt.grain_theta_deg * M_PI / 180.0;
+    }
+  }
   for (const auto &tri : valid_tris) {
     for (int k = 0; k < 3; ++k) {
       double len = tri.edge_len[k];
       if (len >= 0.75 * a0 && len <= 1.22 * a0) {
+        const int n_a = tri.nodes[k];
+        const int n_b = tri.nodes[(k + 1) % 3];
         Eigen::Vector2d d = tri.pos[(k + 1) % 3] - tri.pos[k];
         double phi = std::atan2(d.y(), d.x());
-        cos_sum += std::cos(sym_p * phi);
-        sin_sum += std::sin(sym_p * phi);
+        const double cp = std::cos(sym_p * phi);
+        const double sp = std::sin(sym_p * phi);
+        cos_sum += cp;
+        sin_sum += sp;
+        const int g_a = points[n_a].grain_id;
+        if (g_a == points[n_b].grain_id) {
+          grain_bond_cs[g_a].first += cp;
+          grain_bond_cs[g_a].second += sp;
+        }
       }
     }
   }
@@ -177,6 +208,20 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
                       : 0.0;
   if (std::abs(theta0) < 1e-4) {
     theta0 = 0.0;
+  }
+  if (!has_multi_grain) {
+    grain_theta_rad[first_gid] = theta0;
+  } else {
+    for (auto &kv : grain_theta_rad) {
+      auto it = grain_bond_cs.find(kv.first);
+      if (it != grain_bond_cs.end()) {
+        const double cg = it->second.first;
+        const double sg = it->second.second;
+        if (cg * cg + sg * sg > 1e-12) {
+          kv.second = std::atan2(sg, cg) / sym_p;
+        }
+      }
+    }
   }
 
   Eigen::Matrix2d R0;
@@ -189,14 +234,16 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
              0.0, std::sqrt(3.0) / 2.0;
   }
   Eigen::Matrix2d A0 = a0 * R0 * basis;
-  Eigen::Matrix2d A0_inv = A0.inverse();
 
   result.is_square_lattice = is_square;
   result.lattice_spacing = a0;
   result.lattice_angle_rad = theta0;
   result.A0 = A0;
 
-  // Compute elementary triangle Burgers circuits B_T = dn_01 + dn_12 + dn_20
+  // Compute elementary triangle Burgers circuits B_T = dn_01 + dn_12 + dn_20 in each triangle's grain frame
+  std::vector<Eigen::Vector2i> tri_B_int(num_valid_tris, Eigen::Vector2i::Zero());
+  std::vector<double> tri_theta(num_valid_tris, theta0);
+  std::vector<Eigen::Matrix2d> tri_basis_A(num_valid_tris, A0);
   std::map<EdgeKey, std::vector<std::pair<size_t, double>>> edge_to_tris;
   for (size_t t_idx = 0; t_idx < num_valid_tris; ++t_idx) {
     const auto &tri = valid_tris[t_idx];
@@ -205,12 +252,32 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
       continue;
     }
 
+    double th_tri = theta0;
+    if (has_multi_grain) {
+      double ct = 0.0, st = 0.0;
+      for (int k = 0; k < 3; ++k) {
+        const double th_k = grain_theta_rad[points[tri.nodes[k]].grain_id];
+        ct += std::cos(sym_p * th_k);
+        st += std::sin(sym_p * th_k);
+      }
+      if (ct * ct + st * st > 1e-12) {
+        th_tri = std::atan2(st, ct) / sym_p;
+      }
+    }
+    tri_theta[t_idx] = th_tri;
+    Eigen::Matrix2d R_T;
+    R_T << std::cos(th_tri), -std::sin(th_tri),
+           std::sin(th_tri),  std::cos(th_tri);
+    const Eigen::Matrix2d A_T = a0 * R_T * basis;
+    const Eigen::Matrix2d A_T_inv = A_T.inverse();
+    tri_basis_A[t_idx] = A_T;
+
     Eigen::Vector2i B_T = Eigen::Vector2i::Zero();
     for (int k = 0; k < 3; ++k) {
       int k_next = (k + 1) % 3;
       B_T += computeCanonicalLatticeStep(tri.nodes[k], tri.pos[k],
                                          tri.nodes[k_next], tri.pos[k_next],
-                                         A0_inv);
+                                         A_T_inv);
 
       int n_a = tri.nodes[k];
       int n_b = tri.nodes[k_next];
@@ -223,10 +290,10 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
                   static_cast<long long>(std::llround((dt.y() / a0_safe) * 1e4))};
       edge_to_tris[key].push_back({t_idx, tri.edge_len[k]});
     }
-    result.element_burgers_int[t_idx] = B_T;
+    tri_B_int[t_idx] = B_T;
   }
 
-  // Unit-cell plaquette cancellation across shared diagonal edges:
+  // Unit-cell plaquette cancellation across shared diagonal edges within the same orientation frame:
   // If two triangles sharing a diagonal edge (> 1.15 * a0) have B_T1 + B_T2 == 0,
   // their 4-atom unit cell has zero net Burgers vector (only the internal diagonal
   // crossed a rounding threshold).
@@ -237,51 +304,59 @@ DefectAnalysis::computeBurgersCircuits(const UserData *userData) {
       size_t t2 = adj[1].first;
       double shared_len = 0.5 * (adj[0].second + adj[1].second);
       if (shared_len > 1.15 * a0 &&
-          result.element_burgers_int[t1] != Eigen::Vector2i::Zero() &&
-          (result.element_burgers_int[t1] + result.element_burgers_int[t2]) ==
-              Eigen::Vector2i::Zero()) {
-        result.element_burgers_int[t1].setZero();
-        result.element_burgers_int[t2].setZero();
+          std::cos(sym_p * (tri_theta[t1] - tri_theta[t2])) > 0.9999 &&
+          tri_B_int[t1] != Eigen::Vector2i::Zero()) {
+        const Eigen::Vector2d b1 = (tri_basis_A[t1] * tri_B_int[t1].cast<double>()) / a0;
+        const Eigen::Vector2d b2 = (tri_basis_A[t2] * tri_B_int[t2].cast<double>()) / a0;
+        if ((b1 + b2).norm() < 1e-6) {
+          tri_B_int[t1].setZero();
+          tri_B_int[t2].setZero();
+        }
       }
     }
   }
 
-  // Accumulate element physical Burgers vectors and 1-ring nodal Burgers vectors
+  // Scatter element physical Burgers vectors by original elem_idx and accumulate 1-ring nodal Burgers vectors
   int total_dislocations = 0;
   for (size_t t_idx = 0; t_idx < num_valid_tris; ++t_idx) {
-    const Eigen::Vector2i &B_T = result.element_burgers_int[t_idx];
+    const Eigen::Vector2i &B_T = tri_B_int[t_idx];
     if (B_T != Eigen::Vector2i::Zero()) {
-      Eigen::Vector2d b_vec = (A0 * B_T.cast<double>()) / a0;
-      double b_mag = b_vec.norm();
-      result.element_burgers_vec[t_idx] = b_vec;
-      result.element_burgers_mag[t_idx] = b_mag;
+      const auto &tri = valid_tris[t_idx];
+      const Eigen::Vector2d b_vec = (tri_basis_A[t_idx] * B_T.cast<double>()) / a0;
+      const double b_mag = b_vec.norm();
+      result.element_burgers_int[tri.elem_idx] = B_T;
+      result.element_burgers_vec[tri.elem_idx] = b_vec;
+      result.element_burgers_mag[tri.elem_idx] = b_mag;
       total_dislocations += std::max(1, static_cast<int>(std::llround(b_mag)));
 
-      const auto &tri = valid_tris[t_idx];
       for (int k = 0; k < 3; ++k) {
         int node_id = tri.nodes[k];
         result.nodal_burgers_int[node_id] += B_T;
+        result.nodal_burgers_vec[node_id] += b_vec;
       }
     }
   }
   result.num_dislocations = total_dislocations;
 
   std::vector<int> raw_coord =
-      calculateCoordinationNumbers(points, elements, active_elements);
+      calculateCoordinationNumbers(points, elements, elem_list);
 
   for (size_t i = 0; i < num_points; ++i) {
-    const Eigen::Vector2i &B_i = result.nodal_burgers_int[i];
-    if (B_i != Eigen::Vector2i::Zero()) {
-      Eigen::Vector2d b_vec = (A0 * B_i.cast<double>()) / a0;
-      result.nodal_burgers_vec[i] = b_vec;
-      result.nodal_burgers_mag[i] = b_vec.norm();
+    const Eigen::Vector2d &b_vec = result.nodal_burgers_vec[i];
+    const double b_mag = b_vec.norm();
+    if (b_mag > 1e-6) {
+      result.nodal_burgers_mag[i] = b_mag;
       if (i < raw_coord.size() && (raw_coord[i] == 5 || raw_coord[i] == 7)) {
         result.filtered_coordination[i] = raw_coord[i];
       } else {
+        const Eigen::Vector2i &B_i = result.nodal_burgers_int[i];
         result.filtered_coordination[i] =
             (B_i.x() + B_i.y() >= 0) ? 7 : 5;
       }
     } else {
+      result.nodal_burgers_int[i].setZero();
+      result.nodal_burgers_vec[i].setZero();
+      result.nodal_burgers_mag[i] = 0.0;
       result.filtered_coordination[i] = 6;
     }
   }
@@ -307,9 +382,16 @@ DefectAnalysis::analyzeDefectsInReferenceConfig(
   // 1. COPY the current points (don't modify originals!)
   std::vector<Point2D> reference_points = userData->points;
 
-  // 2. Transform to reference configuration
+  // 2. Transform to reference configuration (centered around affine origin if custom geometry)
   Eigen::Matrix2d F_ext_inv = userData->F_external.inverse();
-  transformToReferenceConfig(reference_points, F_ext_inv);
+  if (userData->macro_geom_ptr != nullptr && userData->macro_geom_ptr->enabled) {
+    const Eigen::Vector2d origin = userData->macro_geom_ptr->computeAffineOrigin();
+    for (auto &point : reference_points) {
+      point.coord = origin + F_ext_inv * (point.coord - origin);
+    }
+  } else {
+    transformToReferenceConfig(reference_points, F_ext_inv);
+  }
 
   if (verbose_log) {
     std::cout << "Transformed " << reference_points.size()

@@ -246,7 +246,9 @@ final class SnapshotViewerModel: ObservableObject {
         guard let s = stats else { return (0, 1) }
         var lo: Float, hi: Float
         switch rangeMode {
-        case .percentile: lo = s.p01; hi = s.p99
+        case .percentile:
+            lo = s.p01; hi = s.p99
+            if !(hi > lo) && s.max > s.min { lo = s.min; hi = s.max }
         case .full: lo = s.min; hi = s.max
         case .symmetric: lo = -s.absMax; hi = s.absMax
         case .manual: lo = Float(manualMin); hi = Float(manualMax)

@@ -450,6 +450,7 @@ struct MacroscopicGeometryConfig {
 
     // Compute approximate macroscopic F_ext(alpha) for DefectAnalysis & reference frame
     Eigen::Matrix2d computeMacroscopicF(double alpha) const;
+    Eigen::Vector2d computeAffineOrigin() const;
 
     // Extract the conjugate scalar stress component for logging and avalanche detection
     double extractPrimaryStress(const Eigen::Matrix2d& stress_tensor,
