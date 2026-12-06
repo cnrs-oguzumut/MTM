@@ -37,9 +37,9 @@ void parametricAcousticStudy() {
 
   int mode = 3;
 
-  double scale;
+  double scale = 1.0;
   double normalisation;
-  double r_cutoff;
+  double r_cutoff = 1.86602540378444;
   std::function<double(double)> potential_func;
   std::function<double(double)> potential_func_der;
   std::function<double(double)> potential_func_sder;
@@ -73,6 +73,11 @@ void parametricAcousticStudy() {
     scale = 1.;
     r_cutoff = 1.86602540378444;
 
+    potential_func = [](double r) -> double { return 1.0; };
+    potential_func_der = [](double r) -> double { return 1.0; };
+    potential_func_sder = [](double r) -> double { return 1.0; };
+  }
+  else {
     potential_func = [](double r) -> double { return 1.0; };
     potential_func_der = [](double r) -> double { return 1.0; };
     potential_func_sder = [](double r) -> double { return 1.0; };
@@ -300,9 +305,9 @@ void parametricAcousticStudy_v2() {
   H.setIdentity();
   int mode = 1;
 
-  double scale;
+  double scale = 1.0;
   double normalisation;
-  double r_cutoff;
+  double r_cutoff = 1.86602540378444;
   std::function<double(double)> potential_func;
   std::function<double(double)> potential_func_der;
   std::function<double(double)> potential_func_sder;
@@ -336,6 +341,11 @@ void parametricAcousticStudy_v2() {
     scale = 1.;
     r_cutoff = 1.86602540378444;
 
+    potential_func = [](double r) -> double { return 1.0; };
+    potential_func_der = [](double r) -> double { return 1.0; };
+    potential_func_sder = [](double r) -> double { return 1.0; };
+  }
+  else {
     potential_func = [](double r) -> double { return 1.0; };
     potential_func_der = [](double r) -> double { return 1.0; };
     potential_func_sder = [](double r) -> double { return 1.0; };

@@ -1,5 +1,7 @@
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <stdexcept>
 
 #include "../include/experiments/common_simulation_helpers.h"
 #include "../include/experiments/dislocation_indentation.h"
@@ -136,6 +138,7 @@ int main(int argc, char **argv) {
   bool shift_perturb = false;
 
   // Scan all arguments for flags
+  try {
   for (int i = 1; i < argc; ++i) {
     std::string arg = argv[i];
     if (arg == "--acoustic-study" || arg == "--acoustic" || arg == "--parametric-acoustic") {
@@ -431,6 +434,20 @@ int main(int argc, char **argv) {
     } else if (arg.rfind("--noise=", 0) == 0) {
       noise_level = std::stod(arg.substr(8));
     }
+  }
+  } catch (const std::exception& ex) {
+    std::cerr << "Error: Invalid numeric CLI argument (" << ex.what() << ")." << std::endl;
+    return 1;
+  }
+
+  if (!std::isfinite(beta) || !std::isfinite(bulk_K) || !std::isfinite(alpha_start) ||
+      !std::isfinite(alpha_end) || !std::isfinite(step_size) || !std::isfinite(noise_level)) {
+    std::cerr << "Error: Numeric simulation parameters must be finite." << std::endl;
+    return 1;
+  }
+  if (step_size == 0.0) {
+    std::cerr << "Error: --step-size must be non-zero." << std::endl;
+    return 1;
   }
 
   // Validate and configure reference frame

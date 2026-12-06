@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <iostream>
 #include <fstream>
 #include <cstdio>
@@ -620,6 +623,9 @@ static void test_gb_tangential_shift_candidates() {
 }
 
 void run_triangular_reference_tests();
+void run_solver_and_invariants_tests();
+void run_geometry_and_bcs_tests();
+void run_io_and_restart_tests();
 
 static void test_burgers_circuit_indexing_and_polycrystal() {
     MacroscopicGeometryConfig cfg;
@@ -681,8 +687,9 @@ static void test_burgers_circuit_indexing_and_polycrystal() {
         el.setExternalDeformation(Eigen::Matrix2d::Identity());
     }
 
+    const Eigen::Matrix2d F_id = Eigen::Matrix2d::Identity();
     UserData ud(pts, elems, *setup.calc, pot, dpot, setup.zero, a0,
-                Eigen::Matrix2d::Identity(), interior_map, full_map, active, false);
+                F_id, interior_map, full_map, active, false);
     ud.macro_geom_ptr = &cfg;
 
     const DefectAnalysis::BurgersCircuitResult burgers = DefectAnalysis::computeBurgersCircuits(&ud);
@@ -748,6 +755,9 @@ int main() {
     test_square_calculator_dynamic_cutoff();
     test_gb_tangential_shift_candidates();
     run_triangular_reference_tests();
+    run_solver_and_invariants_tests();
+    run_geometry_and_bcs_tests();
+    run_io_and_restart_tests();
     test_burgers_circuit_indexing_and_polycrystal();
 
     std::cout << "All tests passed!" << std::endl;

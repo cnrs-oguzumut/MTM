@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -189,8 +192,9 @@ void test_pristine_mesh_and_piola_alignment() {
     }
 
     // Check averaged Piola = 0 on pristine mesh
+    const Eigen::Matrix2d F_id = Eigen::Matrix2d::Identity();
     UserData ud0(points, elements, *setup.calc, pot, dpot, setup.zero, a0,
-                 Eigen::Matrix2d::Identity(), interior_mapping, full_mapping, active_elements, false);
+                 F_id, interior_mapping, full_mapping, active_elements, false);
     double e0 = 0.0;
     Eigen::Matrix2d sig0 = Eigen::Matrix2d::Zero();
     ConfigurationSaver::calculateEnergyAndStress(&ud0, e0, sig0, true);

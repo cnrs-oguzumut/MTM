@@ -78,6 +78,7 @@ std::pair<bool, bool> detect_translation_modes_xy(const SpMat &K) {
   const int n = static_cast<int>(K.rows());
   if (n <= 0 || n % 2 != 0) return {false, false};
   const int m = n / 2;
+  if (K.nonZeros() == 0) return {false, false};
   const double scale = K.coeffs().cwiseAbs().maxCoeff();
   if (scale <= 0.0) return {false, false};
   bool has_x = false, has_y = false;
@@ -104,6 +105,7 @@ bool stiffness_has_translation_modes(const SpMat &K) {
 StiffnessSpectrum lowest_stiffness_modes(const SpMat &K, const StiffnessSpectrumOptions &opt) {
   StiffnessSpectrum out;
   const int n = static_cast<int>(K.rows());
+  if (n <= 1 || static_cast<int>(K.cols()) != n || K.nonZeros() == 0) return out;
 
   bool deflate_x = false, deflate_y = false;
   if (opt.deflate_translations == 1) {
@@ -124,6 +126,7 @@ StiffnessSpectrum lowest_stiffness_modes(const SpMat &K, const StiffnessSpectrum
   std::unique_ptr<SparseCholeskyBackend> cholesky = make_sparse_cholesky();
   cholesky->analyze(K);
   const double scale = K.diagonal().cwiseAbs().mean();
+  if (!(scale > 0.0)) return out;
   double sigma = -opt.shift_rel * scale;
   bool factorized = false;
   for (int attempt = 0; attempt < opt.max_shift_attempts; attempt++) {

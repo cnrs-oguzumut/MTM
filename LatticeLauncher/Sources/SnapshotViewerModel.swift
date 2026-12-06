@@ -456,6 +456,7 @@ final class SnapshotViewerModel: ObservableObject {
         }
         let tris = f.dataset.triangles
         let period = cyclicPeriod
+        let targetURL = f.url
         valuesTask = Task.detached(priority: .userInitiated) { [weak self] in
             // Cyclic map: fold into [-P/2, P/2) so equivalent lattice angles share a colour
             let fold: (Float) -> Float = { v in
@@ -470,7 +471,7 @@ final class SnapshotViewerModel: ObservableObject {
                 let n = field.values.count
                 for i in 0..<tris.count { let k = Int(tris[i]); per[i] = k < n ? fold(field.values[k]) : 0 }
             }
-            let finite = field.values.filter { $0.isFinite }
+            let finite = field.values.compactMap { $0.isFinite ? fold($0) : nil }
             var st = FieldStats(min: 0, max: 1, p01: 0, p99: 1, absMax: 1)
             if !finite.isEmpty {
                 let sorted = finite.sorted()
@@ -480,7 +481,7 @@ final class SnapshotViewerModel: ObservableObject {
             }
             if Task.isCancelled { return }
             await MainActor.run {
-                guard let self, self.fieldID == field.id else { return }
+                guard let self, self.frame?.url == targetURL, self.fieldID == field.id else { return }
                 self.valueVersion += 1
                 self.values = MeshValues(version: self.valueVersion, perVertex: per)
                 self.stats = st

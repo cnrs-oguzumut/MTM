@@ -42,6 +42,10 @@ std::uint64_t mesh_signature(const UserData *userData) {
     }
   }
   if (userData->macro_geom_ptr != nullptr &&
+      userData->macro_geom_ptr->isIndenterActive()) {
+    h = hash_mix(h, 0x494e4454ULL);
+  }
+  if (userData->macro_geom_ptr != nullptr &&
       userData->macro_geom_ptr->hasPartialDOFConstraints()) {
     for (const auto &pr : userData->interior_mapping) {
       const int p = pr.first;
@@ -159,11 +163,26 @@ void FastStiffnessAssembler::ensurePattern(UserData *userData) {
   const auto &active = userData->active_elements;
   const bool has_partial = (userData->macro_geom_ptr != nullptr &&
                             userData->macro_geom_ptr->hasPartialDOFConstraints());
+  const bool indenter_active = (userData->macro_geom_ptr != nullptr &&
+                                userData->macro_geom_ptr->isIndenterActive());
 
   std::vector<Eigen::Triplet<double>> triplets;
-  triplets.reserve(active.size() * 36 + static_cast<size_t>(2 * n));
+  triplets.reserve(active.size() * 36 + static_cast<size_t>(indenter_active ? 4 * n : 2 * n));
   for (int d = 0; d < 2 * n; ++d) {
     triplets.emplace_back(d, d, 1.0);
+  }
+  if (indenter_active) {
+    for (int i = 0; i < n; ++i) {
+      const int node_idx = userData->interior_mapping[i].first;
+      const int d = userData->interior_mapping[i].second;
+      if (d < 0 || d >= n) continue;
+      const bool lock_x = has_partial && userData->macro_geom_ptr->isNodeXConstrained(node_idx);
+      const bool lock_y = has_partial && userData->macro_geom_ptr->isNodeYConstrained(node_idx);
+      if (!lock_x && !lock_y) {
+        triplets.emplace_back(d, d + n, 1.0);
+        triplets.emplace_back(d + n, d, 1.0);
+      }
+    }
   }
   for (size_t idx : active) {
     const ElementTriangle2D &element = userData->elements[idx];
@@ -463,7 +482,7 @@ bool PreconditionedLBFGS::buildPreconditioner(const alglib::real_1d_array &x,
     factor_->cholesky_block1->analyze(M);
   }
 
-  double shift = options_.shift_rel * M.diagonal().mean();
+  double shift = std::max(1e-12, options_.shift_rel * M.diagonal().cwiseAbs().mean());
   for (int attempt = 0; attempt < 6; attempt++) {
     if (factor_->cholesky->factorize(M, shift)) {
       if (factor_->scalar_blocks && factor_->cholesky_block1) {

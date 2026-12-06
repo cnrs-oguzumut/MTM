@@ -99,8 +99,9 @@ double SquareLatticeCalculator::calculate_energy(const Eigen::Matrix2d& C,
             
             // Calculate distance with scaling
             double r_squared = p.transpose() * C * p;
+            if (!(r_squared > 1e-24)) continue;
             double r = scal * std::sqrt(r_squared);
-            
+
             if (r <= rcut) {
                 phi += 0.5 * pot(r);
             }
@@ -128,8 +129,9 @@ Eigen::Matrix2d SquareLatticeCalculator::calculate_derivative(const Eigen::Matri
             
             // Calculate distance with scaling
             double r_squared = p.transpose() * C * p;
+            if (!(r_squared > 1e-24)) continue;
             double r = scal * std::sqrt(r_squared);
-            
+
             if (r <= rcut) {
                 double tmp_d = dpot(r);
                 double dphi = 0.5 * tmp_d / r;
@@ -191,7 +193,8 @@ HessianComponents SquareLatticeCalculator::calculate_hessian_components(const Ei
             // Calculate squared distance using metric tensor
             Eigen::Vector2d p(px, py);
             double r_squared = p.transpose() * C * p;
-            
+            if (!(r_squared > 1e-24)) continue;
+
             // Apply cutoff
             double r = std::sqrt(r_squared) * scal;
             if (r > rcut)

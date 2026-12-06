@@ -38,6 +38,15 @@ if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Choose the type of build." FORCE)
 endif()
 
+option(ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer for MTM targets" OFF)
+if(ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+    set(MTM_SANITIZER_COMPILE_FLAGS -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -Wall -Wextra -Wno-unused-parameter)
+    set(MTM_SANITIZER_LINK_FLAGS -fsanitize=address,undefined)
+else()
+    set(MTM_SANITIZER_COMPILE_FLAGS "")
+    set(MTM_SANITIZER_LINK_FLAGS "")
+endif()
+
 # Find Eigen3 with better compatibility
 find_package(Eigen3 3.3 QUIET NO_MODULE)
 
@@ -327,7 +336,10 @@ set(ALGLIB_SOURCES
 # Create ALGLIB library with optimization flags
 add_library(alglib STATIC ${ALGLIB_SOURCES})
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
-    target_compile_options(alglib PRIVATE -O3 ${LATTICE_ARCH_FLAG} -flto -ffast-math)
+    target_compile_options(alglib PRIVATE $<$<CONFIG:Release>:-O3;${LATTICE_ARCH_FLAG};-flto;-ffast-math;-fno-finite-math-only>)
+    if(ENABLE_SANITIZERS)
+        target_compile_options(alglib PRIVATE -O1 -g)
+    endif()
 endif()
 
 # Include directories
@@ -400,7 +412,10 @@ endif()
 
 # Add compiler flags and definitions
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
-    target_compile_options(lattice_lib PRIVATE -O3 ${LATTICE_ARCH_FLAG} -flto -ffast-math)
+    target_compile_options(lattice_lib PRIVATE $<$<CONFIG:Release>:-O3;${LATTICE_ARCH_FLAG};-flto;-ffast-math;-fno-finite-math-only>)
+    if(MTM_SANITIZER_COMPILE_FLAGS)
+        target_compile_options(lattice_lib PRIVATE ${MTM_SANITIZER_COMPILE_FLAGS})
+    endif()
 endif()
 
 # Add Armadillo preprocessor definition if found
@@ -467,7 +482,11 @@ else()
 endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
-    target_compile_options(lattice_triangulation PRIVATE -O3 ${LATTICE_ARCH_FLAG} -flto -ffast-math)
+    target_compile_options(lattice_triangulation PRIVATE $<$<CONFIG:Release>:-O3;${LATTICE_ARCH_FLAG};-flto;-ffast-math;-fno-finite-math-only>)
+    if(MTM_SANITIZER_COMPILE_FLAGS)
+        target_compile_options(lattice_triangulation PRIVATE ${MTM_SANITIZER_COMPILE_FLAGS})
+        target_link_options(lattice_triangulation PRIVATE ${MTM_SANITIZER_LINK_FLAGS})
+    endif()
 endif()
 
 # Add Armadillo definition to main executable too
@@ -542,7 +561,11 @@ else()
     target_include_directories(benchmark_preconditioner PUBLIC ${EIGEN3_INCLUDE_DIR})
 endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
-    target_compile_options(benchmark_preconditioner PRIVATE -O3 ${LATTICE_ARCH_FLAG} -flto -ffast-math)
+    target_compile_options(benchmark_preconditioner PRIVATE $<$<CONFIG:Release>:-O3;${LATTICE_ARCH_FLAG};-flto;-ffast-math;-fno-finite-math-only>)
+    if(MTM_SANITIZER_COMPILE_FLAGS)
+        target_compile_options(benchmark_preconditioner PRIVATE ${MTM_SANITIZER_COMPILE_FLAGS})
+        target_link_options(benchmark_preconditioner PRIVATE ${MTM_SANITIZER_LINK_FLAGS})
+    endif()
 endif()
 get_target_property(MAIN_EXE_DEFINITIONS lattice_triangulation COMPILE_DEFINITIONS)
 if(MAIN_EXE_DEFINITIONS)
@@ -567,7 +590,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
         endif()
         
         if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
-            target_compile_options(run_tests PRIVATE -O3 ${LATTICE_ARCH_FLAG} -flto -ffast-math)
+            target_compile_options(run_tests PRIVATE $<$<CONFIG:Release>:-O3;${LATTICE_ARCH_FLAG};-flto> -UNDEBUG)
+            if(MTM_SANITIZER_COMPILE_FLAGS)
+                target_compile_options(run_tests PRIVATE ${MTM_SANITIZER_COMPILE_FLAGS})
+                target_link_options(run_tests PRIVATE ${MTM_SANITIZER_LINK_FLAGS})
+            endif()
         endif()
         
         # Add definitions to tests
@@ -616,6 +643,9 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
         if(OpenMP_CXX_FOUND)
             target_link_libraries(run_tests OpenMP::OpenMP_CXX)
         endif()
+
+        enable_testing()
+        add_test(NAME run_tests COMMAND run_tests)
     endif()
 endif()
 

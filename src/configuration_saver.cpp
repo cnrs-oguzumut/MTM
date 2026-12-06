@@ -2894,8 +2894,11 @@ bool ConfigurationSaver::loadCheckpoint(const std::string& filename, CheckpointD
                 data.enable_remeshing = (r != 0);
             }
             else if (key == "F_ext") {
-                double f00, f01, f10, f11;
-                iss >> f00 >> f01 >> f10 >> f11;
+                double f00 = 0.0, f01 = 0.0, f10 = 0.0, f11 = 0.0;
+                if (!(iss >> f00 >> f01 >> f10 >> f11)) {
+                    std::cerr << "Error: Malformed F_ext in checkpoint '" << filename << "'." << std::endl;
+                    return false;
+                }
                 data.F_ext << f00, f01, f10, f11;
             }
             else if (key == "F_stage1") {
@@ -2932,7 +2935,12 @@ bool ConfigurationSaver::loadCheckpoint(const std::string& filename, CheckpointD
                               << active_tag << "'." << std::endl;
                     return false;
                 }
-                iss >> expected_nodes;
+                long long node_count = -1;
+                if (!(iss >> node_count) || node_count < 0 || node_count > 10000000LL) {
+                    std::cerr << "Error: Malformed NODES count in checkpoint '" << filename << "'." << std::endl;
+                    return false;
+                }
+                expected_nodes = static_cast<size_t>(node_count);
                 data.points.reserve(expected_nodes);
                 reading_nodes = true;
             }
@@ -2940,7 +2948,12 @@ bool ConfigurationSaver::loadCheckpoint(const std::string& filename, CheckpointD
             if (line.rfind("ELEMENTS", 0) == 0) {
                 std::istringstream eiss(line);
                 std::string dummy;
-                eiss >> dummy >> expected_elements;
+                long long elem_count = -1;
+                if (!(eiss >> dummy >> elem_count) || elem_count < 0 || elem_count > 10000000LL) {
+                    std::cerr << "Error: Malformed ELEMENTS count in checkpoint '" << filename << "'." << std::endl;
+                    return false;
+                }
+                expected_elements = static_cast<size_t>(elem_count);
                 reading_nodes = false;
                 reading_elements = true;
                 data.active_elements.reserve(expected_elements);
@@ -2984,6 +2997,15 @@ bool ConfigurationSaver::loadCheckpoint(const std::string& filename, CheckpointD
             int n0, n1, n2;
             double tx0, ty0, tx1, ty1, tx2, ty2, ref_area;
             if (iss >> elem_idx >> n0 >> n1 >> n2 >> tx0 >> ty0 >> tx1 >> ty1 >> tx2 >> ty2 >> ref_area) {
+                const int n_pts = static_cast<int>(data.points.size());
+                const size_t max_elem_idx = std::min<size_t>(
+                    10000000ULL, std::max<size_t>(expected_elements * 2 + 1024, 1000000ULL));
+                if (elem_idx >= max_elem_idx ||
+                    n0 < 0 || n0 >= n_pts || n1 < 0 || n1 >= n_pts || n2 < 0 || n2 >= n_pts) {
+                    std::cerr << "Error: Corrupt element index or out-of-range node in checkpoint '"
+                              << filename << "'." << std::endl;
+                    return false;
+                }
                 ElementTriangle2D elem;
                 elem.setNodeIndex(0, n0);
                 elem.setNodeIndex(1, n1);
@@ -3027,6 +3049,11 @@ bool ConfigurationSaver::loadCheckpoint(const std::string& filename, CheckpointD
     }
 
     file.close();
+
+    if (data.points.empty() || data.active_elements.empty()) {
+        std::cerr << "Error: Checkpoint '" << filename << "' is missing NODES or ELEMENTS data." << std::endl;
+        return false;
+    }
 
     std::cout << "[CHECKPOINT] Loaded " << filename << ":\n"
               << "  - nx=" << data.nx << ", ny=" << data.ny << ", mode=" << data.mode

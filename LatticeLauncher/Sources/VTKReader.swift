@@ -191,12 +191,14 @@ private struct Parser {
     }
     
     mutating func readFloats(_ n: Int, type: String, what: String) throws -> [Float] {
-        var out = [Float](repeating: 0, count: n)
-        guard n > 0 else { return out }
+        guard n >= 0 else { throw VTKReaderError.badNumber(what) }
+        guard n > 0 else { return [] }
         if binary {
             let t = type.lowercased()
             let sz = Parser.byteSize(t)
-            guard pos + n * sz <= count else { throw VTKReaderError.truncated(what) }
+            let (bytes, overflow) = n.multipliedReportingOverflow(by: sz)
+            guard !overflow, bytes <= count - pos else { throw VTKReaderError.truncated(what) }
+            var out = [Float](repeating: 0, count: n)
             let p = base + pos
             switch t {
             case "float":
@@ -216,27 +218,33 @@ private struct Parser {
             default:
                 for i in 0..<n { out[i] = Float(bitPattern: UInt32(bigEndian: p.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self))) }
             }
-            pos += n * sz
+            pos += bytes
+            return out
         } else {
+            var out = [Float](repeating: 0, count: n)
             for i in 0..<n {
                 out[i] = Float(try readASCIINumber(what: what))
             }
+            return out
         }
-        return out
     }
     
     mutating func readInts(_ n: Int, what: String) throws -> [Int32] {
-        var out = [Int32](repeating: 0, count: n)
-        guard n > 0 else { return out }
+        guard n >= 0 else { throw VTKReaderError.badNumber(what) }
+        guard n > 0 else { return [] }
         if binary {
-            guard pos + n * 4 <= count else { throw VTKReaderError.truncated(what) }
+            let (bytes, overflow) = n.multipliedReportingOverflow(by: 4)
+            guard !overflow, bytes <= count - pos else { throw VTKReaderError.truncated(what) }
+            var out = [Int32](repeating: 0, count: n)
             let p = base + pos
             for i in 0..<n { out[i] = Int32(bigEndian: p.loadUnaligned(fromByteOffset: i * 4, as: Int32.self)) }
-            pos += n * 4
+            pos += bytes
+            return out
         } else {
+            var out = [Int32](repeating: 0, count: n)
             for i in 0..<n { out[i] = Int32(try readASCIINumber(what: what)) }
+            return out
         }
-        return out
     }
     
     mutating func readASCIINumber(what: String) throws -> Double {
@@ -280,25 +288,36 @@ private struct Parser {
                 guard kind == "UNSTRUCTURED_GRID" else { throw VTKReaderError.unsupportedDataset(kind) }
                 
             case "POINTS":
-                guard toks.count >= 3, let n = Int(toks[1]) else { break parseLoop }
-                let v = try readFloats(3 * n, type: toks[2], what: "POINTS")
+                guard toks.count >= 3, let n = Int(toks[1]), n >= 0 else { break parseLoop }
+                let (nFloats, pointsOverflow) = n.multipliedReportingOverflow(by: 3)
+                guard !pointsOverflow else { throw VTKReaderError.badNumber("POINTS") }
+                let v = try readFloats(nFloats, type: toks[2], what: "POINTS")
                 ds.points = (0..<n).map { SIMD2(v[3 * $0], v[3 * $0 + 1]) }
                 
             case "CELLS":
-                guard toks.count >= 3, let nCells = Int(toks[1]), let size = Int(toks[2]) else { break parseLoop }
+                guard toks.count >= 3, let nCells = Int(toks[1]), let size = Int(toks[2]),
+                      nCells >= 0, size >= 0 else { break parseLoop }
+                let (cap, cellsOverflow) = nCells.multipliedReportingOverflow(by: 3)
+                guard !cellsOverflow else { throw VTKReaderError.badNumber("CELLS") }
                 let ints = try readInts(size, what: "CELLS")
                 keepCell = [Bool](repeating: false, count: nCells)
                 var tris: [UInt32] = []
-                tris.reserveCapacity(nCells * 3)
+                tris.reserveCapacity(cap)
                 var i = 0
                 for c in 0..<nCells {
                     guard i < ints.count else { break }
                     let k = Int(ints[i])
+                    guard k >= 0 else { break }
                     if k == 3 && i + 3 < ints.count {
-                        tris.append(UInt32(max(0, ints[i + 1])))
-                        tris.append(UInt32(max(0, ints[i + 2])))
-                        tris.append(UInt32(max(0, ints[i + 3])))
-                        keepCell[c] = true
+                        let v0 = ints[i + 1], v1 = ints[i + 2], v2 = ints[i + 3]
+                        if v0 >= 0 && v1 >= 0 && v2 >= 0 {
+                            tris.append(UInt32(v0))
+                            tris.append(UInt32(v1))
+                            tris.append(UInt32(v2))
+                            keepCell[c] = true
+                        } else {
+                            allTriangles = false
+                        }
                     } else {
                         allTriangles = false
                     }
@@ -311,11 +330,14 @@ private struct Parser {
                 _ = try readInts(n, what: "CELL_TYPES")
                 
             case "FIELD":
-                guard toks.count >= 3, let nArrays = Int(toks[2]) else { break parseLoop }
+                guard toks.count >= 3, let nArrays = Int(toks[2]), nArrays >= 0 else { break parseLoop }
                 for _ in 0..<nArrays {
                     guard let a = nextTokens(), a.count >= 4,
-                          let nComp = Int(a[1]), let nTup = Int(a[2]) else { break parseLoop }
-                    let vals = try readFloats(nComp * nTup, type: a[3], what: "FIELD \(a[0])")
+                          let nComp = Int(a[1]), let nTup = Int(a[2]),
+                          nComp >= 0, nTup >= 0 else { break parseLoop }
+                    let (totalFloats, fieldOverflow) = nComp.multipliedReportingOverflow(by: nTup)
+                    guard !fieldOverflow else { throw VTKReaderError.badNumber("FIELD \(a[0])") }
+                    let vals = try readFloats(totalFloats, type: a[3], what: "FIELD \(a[0])")
                     if a[0] == "LoadParameter", let first = vals.first {
                         ds.loadParameter = Double(first)
                     }
@@ -421,18 +443,31 @@ private struct Parser {
             ds.modeEigenvalues = parsedLambdas
         }
         
-        // Drop triangles referencing missing points (defensive)
+        // Drop triangles referencing missing points (defensive) and keep cell data aligned
         let np = UInt32(ds.points.count)
         if ds.triangles.contains(where: { $0 >= np }) {
+            let triCount = ds.triangles.count / 3
             var clean: [UInt32] = []
             clean.reserveCapacity(ds.triangles.count)
-            var t = 0
-            while t + 2 < ds.triangles.count {
-                let a = ds.triangles[t], b = ds.triangles[t + 1], c = ds.triangles[t + 2]
-                if a < np && b < np && c < np { clean.append(contentsOf: [a, b, c]) }
-                t += 3
+            var validMask = [Bool](repeating: false, count: triCount)
+            for t in 0..<triCount {
+                let a = ds.triangles[3 * t], b = ds.triangles[3 * t + 1], c = ds.triangles[3 * t + 2]
+                if a < np && b < np && c < np {
+                    clean.append(contentsOf: [a, b, c])
+                    validMask[t] = true
+                }
             }
             ds.triangles = clean
+            ds.fields = ds.fields.map { f in
+                guard f.location == .cell && f.values.count == triCount else { return f }
+                let filtered = zip(f.values, validMask).compactMap { $1 ? $0 : nil }
+                return VTKField(name: f.name, location: f.location, values: filtered)
+            }
+            ds.vectorFields = ds.vectorFields.map { vf in
+                guard vf.location == .cell && vf.vectors.count == triCount else { return vf }
+                let filtered = zip(vf.vectors, validMask).compactMap { $1 ? $0 : nil }
+                return VTKVectorField(name: vf.name, location: vf.location, vectors: filtered)
+            }
         }
         return ds
     }

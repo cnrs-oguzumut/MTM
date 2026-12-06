@@ -44,11 +44,10 @@ double lennard_jones_energy_v2(double r){
 		energy  =  C0 * pow((r - rin), 0.) + C1 * pow((r - rin), 1.) + C2 * pow((r - rin), 2.) + 
            C3 * pow((r - rin), 3.) + C4 * pow((r - rin), 4.);
     
-    if(r>rcut)
-    	energy=0;
+    if (r > rcut)
+        energy = 0;
 
-
-	return energy;
+    return energy;
 
 }
 

@@ -1,4 +1,5 @@
 #include "../include/reductions/LagrangeReduction.h"
+#include <cmath>
 
 namespace lagrange {
 
@@ -6,6 +7,12 @@ namespace lagrange {
         double c11 = C(0, 0);
         double c22 = C(1, 1);
         double c12 = C(0, 1);
+
+        const double detC = c11 * c22 - c12 * c12;
+        if (!std::isfinite(c11) || !std::isfinite(c22) || !std::isfinite(c12) ||
+            c11 <= 1e-14 || c22 <= 1e-14 || detC <= 1e-14) {
+            return ResultWithCount{C, Eigen::Matrix2d::Identity(), false, 0};
+        }
         
         // Fast path: already in fundamental reduced domain
         if (c12 >= 0.0 && c22 >= c11 && 2.0 * c12 <= c11) {
@@ -18,7 +25,9 @@ namespace lagrange {
         int third_condition_count = 0;
         
         // Iteratively apply Lagrange reduction
-        while (c12 < 0.0 || c22 < c11 || 2.0 * c12 > c11) {
+        constexpr int kMaxLagrangeIter = 1000;
+        int iter = 0;
+        while ((c12 < 0.0 || c22 < c11 || 2.0 * c12 > c11) && iter++ < kMaxLagrangeIter) {
             if (c12 < 0.0) {
                 c12 = -c12;
                 m01 = -m01;

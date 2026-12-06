@@ -492,7 +492,6 @@ std::vector<size_t> initialize_active_elements(
 // }
 
 
-#include <cstring> // Required for std::memset
 #include <vector>
 #include <omp.h>
 // Ensure your other headers (Eigen, ALGLIB, ElementTriangle2D, etc.) are included above
@@ -567,8 +566,9 @@ void minimize_energy_with_triangles(
 
         // 2. Clear ONLY the bounding slice of nodes touched by this thread
         if (my_min <= my_max) {
-            std::memset(all_forces_flat.data() + my_offset + my_min, 0,
-                        static_cast<size_t>(my_max - my_min + 1) * sizeof(Eigen::Vector2d));
+            std::fill(all_forces_flat.begin() + my_offset + my_min,
+                      all_forces_flat.begin() + my_offset + my_max + 1,
+                      Eigen::Vector2d::Zero());
         }
 
         // 3. Element energy & force assembly
@@ -766,37 +766,26 @@ void minimize_energy_with_triangles_noreduction(
     alglib::real_1d_array &grad, 
     void *ptr) 
 {
-    static int iteration = 0;
     static std::vector<std::vector<Eigen::Vector2d>> thread_local_forces;
 
-    // if (ptr == nullptr) {
-    //     std::cerr << "[ERROR] User data pointer is NULL!" << std::endl;
-    //     return;
-    // }
-    
     auto* userData = reinterpret_cast<UserData*>(ptr);
-    //std::vector<Point2D>& points = userData->points;
     std::vector<ElementTriangle2D>& elements = userData->elements;
     const auto& interior_mapping = userData->interior_mapping;
     const int n_vars = interior_mapping.size();
     const int n_points = userData->points.size();
-    //const double normalisation = pow(userData->ideal_lattice_parameter, 2.0);
-    //const double normalisation = 1.;// (sqrt(3.)/2.)*pow(userData->ideal_lattice_parameter, 2.0);
+    const double normalisation = userData->calculator.getUnitCellArea();
 
-    const double normalisation =(sqrt(3.)/2.)*pow(userData->ideal_lattice_parameter, 2.0);
-    // Set positions from optimization variables
-    //map_solver_array_to_points(x, points, interior_mapping, n_vars);
     #pragma omp parallel
     {
         const int thread_id = omp_get_thread_num();
         #pragma omp single
         {
-            thread_local_forces.resize(omp_get_num_threads(), 
-                                     std::vector<Eigen::Vector2d>(n_points, Eigen::Vector2d::Zero()));
+            const int n_threads = omp_get_num_threads();
+            if (static_cast<int>(thread_local_forces.size()) < n_threads) {
+                thread_local_forces.resize(n_threads);
+            }
         }
-        std::fill(thread_local_forces[thread_id].begin(), 
-                 thread_local_forces[thread_id].end(), 
-                 Eigen::Vector2d::Zero());
+        thread_local_forces[thread_id].assign(n_points, Eigen::Vector2d::Zero());
     }
 
     // Initialize gradient
@@ -815,23 +804,19 @@ void minimize_energy_with_triangles_noreduction(
         for (size_t idx = 0; idx < userData->active_elements.size(); idx++) {
             ElementTriangle2D& element = elements[userData->active_elements[idx]];
             
-            //element.setExternalDeformation(userData->F_external);
             element.calculate_deformation_gradient(x);
-            //element.calculate_deformation_gradient(points);
             
             const Eigen::Matrix2d F = element.getDeformationGradient();
             Eigen::Matrix2d C = F.transpose() * F;
-            // std::cout<<"F: "<<F<<std::endl;
-            //std::cout<<"C: "<<C<<std::endl;
             
             const double element_energy = userData->calculator.calculate_energy(
-                C, userData->energy_function, userData->zero_energy)/ normalisation ;
+                C, userData->energy_function, userData->zero_energy) / normalisation;
             
             total_energy += element_energy * element.getReferenceArea();
             
             const Eigen::Matrix2d dE_dC = userData->calculator.calculate_derivative(
                 C, userData->derivative_function) / normalisation;
-            const Eigen::Matrix2d P = 2.0 * F  * dE_dC*element.getReferenceArea() ;
+            const Eigen::Matrix2d P = 2.0 * F * dE_dC;
             
             element.assemble_forces(P, my_forces);
         }
@@ -869,10 +854,6 @@ void minimize_energy_with_triangles_noreduction(
     if (userData->macro_geom_ptr != nullptr && userData->macro_geom_ptr->hasPartialDOFConstraints()) {
         userData->macro_geom_ptr->zeroConstrainedComponentGradients(userData->interior_mapping, grad);
     }
-
-
-    
-    iteration++;
 }
 
 

@@ -520,7 +520,7 @@ std::tuple<double, Eigen::Matrix2d, int> perform_remeshing_loop_reduction(
       userData->derivative_function;
   double zero = userData->zero_energy;
   double ideal_lattice_parameter = userData->ideal_lattice_parameter;
-  double plasticity;
+  bool plasticity = userData->third_condition_flag;
 
   std::set<std::vector<std::array<int, 3>>> visited_topologies;
   visited_topologies.insert(getTopologyKeySet(elements, active_elements));
@@ -1149,7 +1149,7 @@ struct StressPreconditioner {
       chol->analyze(Mww);
       analyzed_signature = pattern;
     }
-    double shift = opt.shift_rel * Mww.diagonal().mean();
+    double shift = std::max(1e-12, opt.shift_rel * Mww.diagonal().cwiseAbs().mean());
     bool ok = false;
     for (int attempt = 0; attempt < 6 && !ok; ++attempt, shift *= 100.0) ok = chol->factorize(Mww, shift);
     if (!ok) {
@@ -1699,7 +1699,7 @@ std::tuple<double, Eigen::Matrix2d, int> perform_remeshing_loop(
       userData->derivative_function;
   double zero = userData->zero_energy;
   double ideal_lattice_parameter = userData->ideal_lattice_parameter;
-  double plasticity;
+  bool plasticity = userData->third_condition_flag;
   TriangularLatticeCalculator calculator(ideal_lattice_parameter);
 
   std::cout << "REMESHING STARTED " << std::endl;

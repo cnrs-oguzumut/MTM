@@ -971,71 +971,45 @@ std::vector<ElementTriangle2D> MeshGenerator::createElementTri2D(
     const std::vector<Point2D>& points,
     const std::vector<int>& original_domain_map,
     const std::vector<std::tuple<double, double>>& translation_map) {
-    
-    std::vector<CGALPoint> cgal_points_o;
-    cgal_points_o.reserve(points.size());
-    for (const auto& p : points) {
-        cgal_points_o.push_back(p.to_cgal_point());
-    }
+    (void)points;
 
     // Process each triangle
     std::vector<ElementTriangle2D> triangles;
-    triangles.clear();
-    
+    triangles.reserve(unique_triangles.size());
+
     for (const auto& tri : unique_triangles) {
-        // Get the coordinates of the triangle vertices
-        std::array<Eigen::Vector2d, 3> vertex_coords;
+        bool valid_vertices = true;
         for (int v = 0; v < 3; v++) {
-            // Get vertex coordinates from your data structure
-            int vertex_idx = tri.vertex_indices[v];
-            const auto& point = cgal_points_o[vertex_idx];
-            
-            // Convert to Eigen::Vector2d
-            vertex_coords[v] = Eigen::Vector2d(point.x(), point.y());
+            const int vidx = tri.vertex_indices[v];
+            if (vidx < 0 ||
+                static_cast<size_t>(vidx) >= original_domain_map.size() ||
+                static_cast<size_t>(vidx) >= translation_map.size()) {
+                valid_vertices = false;
+                break;
+            }
         }
-        
-        // Calculate the Jacobian determinant
-        // Using the edge vectors from vertex 0 to vertices 1 and 2
-        Eigen::Vector2d v01 = vertex_coords[1] - vertex_coords[0];
-        Eigen::Vector2d v02 = vertex_coords[2] - vertex_coords[0];
-        
-        // Form the Jacobian matrix (2x2 in 2D)
-        Eigen::Matrix2d jacobian;
-        jacobian.col(0) = v01;
-        jacobian.col(1) = v02;
-        
-        // Calculate determinant (area of the parallelogram, proportional to triangle area)
-        double jacobian_det = jacobian.determinant();
-        
-        // Skip triangles with small or negative Jacobian determinant
-        const double min_determinant = 1e-6; // Adjust this threshold as needed
-        // if (jacobian_det < min_determinant) {
-        //     std::cout << "Skipping degenerate triangle with Jacobian determinant: " 
-        //               << jacobian_det << std::endl;
-        //     //continue;
-        // }
-        
-        // If the Jacobian is acceptable, create the triangle element
+        if (!valid_vertices) {
+            continue;
+        }
+
         ElementTriangle2D new_tri;
-        // std::cout<<"-------"<<std::endl;
         for (int v = 0; v < 3; v++) {
-            new_tri.setNodeIndex(v, original_domain_map[tri.vertex_indices[v]]);
-            // std::cout<<"original_domain_map[tri.vertex_indices[v]]: "<<original_domain_map[tri.vertex_indices[v]]<<std::endl;
-            
+            const int vidx = tri.vertex_indices[v];
+            new_tri.setNodeIndex(v, original_domain_map[vidx]);
+
             // Get the translation from translation_map
-            auto& trans = translation_map[tri.vertex_indices[v]];
-            
+            const auto& trans = translation_map[vidx];
+
             // Convert to Eigen::Vector2d
             Eigen::Vector2d trans_vector;
             trans_vector(0) = std::get<0>(trans);
             trans_vector(1) = std::get<1>(trans);
-            // std::cout<<"trans_vector x: "<<trans_vector<<std::endl;
-            
+
             new_tri.setTranslation(v, trans_vector);
         }
-        
+
         triangles.push_back(new_tri);
     }
-    
+
     return triangles;
 }
