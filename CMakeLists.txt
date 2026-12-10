@@ -384,7 +384,6 @@ set(EXPERIMENT_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/experiments/data_analysis.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/experiments/deformation_examples.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/experiments/dislocation_indentation.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/experiments/shifting_examples.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/experiments/stress_controlled_examples.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/experiments/zanzotto_examples.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/experiments/shifted_dislocation_study.cpp"

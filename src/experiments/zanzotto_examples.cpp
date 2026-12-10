@@ -475,6 +475,63 @@ void example_1_conti_zanzotto_loading(
     int potential_mode,
     const std::string& geometry_json,
     int save_vtk_every) {
+  ZanzottoLoadingConfig cfg;
+  cfg.caller_id = caller_id;
+  cfg.nx = nx;
+  cfg.ny = ny;
+  cfg.alpha_min = alpha_min;
+  cfg.alpha_max = alpha_max;
+  cfg.step_size = step_size;
+  cfg.triangulation_perturbation = triangulation_perturbation;
+  cfg.seed = seed;
+  cfg.enable_remeshing = enable_remeshing;
+  cfg.restart_chk = restart_chk;
+  cfg.checkpoint_interval = checkpoint_interval;
+  cfg.stress_drop_threshold = stress_drop_threshold;
+  cfg.save_triangle_data = save_triangle_data;
+  cfg.max_avalanches = max_avalanches;
+  cfg.lattice_type = lattice_type;
+  cfg.noise_level = noise_level;
+  cfg.use_rotation = use_rotation;
+  cfg.csl_m = csl_m;
+  cfg.csl_n = csl_n;
+  cfg.csl_kx = csl_kx;
+  cfg.csl_ky = csl_ky;
+  cfg.rotation_angle = rotation_angle;
+  cfg.bc = bc;
+  cfg.potential_mode = potential_mode;
+  cfg.geometry_json = geometry_json;
+  cfg.save_vtk_every = save_vtk_every;
+  example_1_conti_zanzotto_loading(cfg);
+}
+
+void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
+  int caller_id = cfg.caller_id;
+  int nx = cfg.nx;
+  int ny = cfg.ny;
+  double alpha_min = cfg.alpha_min;
+  double alpha_max = cfg.alpha_max;
+  double step_size = cfg.step_size;
+  double triangulation_perturbation = cfg.triangulation_perturbation;
+  unsigned int seed = cfg.seed;
+  bool enable_remeshing = cfg.enable_remeshing;
+  const ConfigurationSaver::CheckpointData* restart_chk = cfg.restart_chk;
+  int checkpoint_interval = cfg.checkpoint_interval;
+  double stress_drop_threshold = cfg.stress_drop_threshold;
+  bool save_triangle_data = cfg.save_triangle_data;
+  int max_avalanches = cfg.max_avalanches;
+  const std::string& lattice_type = cfg.lattice_type;
+  double noise_level = cfg.noise_level;
+  bool use_rotation = cfg.use_rotation;
+  int csl_m = cfg.csl_m;
+  int csl_n = cfg.csl_n;
+  int csl_kx = cfg.csl_kx;
+  int csl_ky = cfg.csl_ky;
+  double rotation_angle = cfg.rotation_angle;
+  const std::string& bc = cfg.bc;
+  int potential_mode = cfg.potential_mode;
+  const std::string& geometry_json = cfg.geometry_json;
+  int save_vtk_every = cfg.save_vtk_every;
 
   MacroscopicGeometryConfig macro_geom;
   bool has_custom_geom = false;
@@ -2679,7 +2736,29 @@ void restart_zanzotto_simulation(const std::string& checkpoint_path,
                                  const std::string& bc,
                                  const std::string& geometry_json,
                                  int save_vtk_every) {
-  std::string path = checkpoint_path;
+  ZanzottoRestartConfig cfg;
+  cfg.checkpoint_path = checkpoint_path;
+  cfg.checkpoint_interval = checkpoint_interval;
+  cfg.stress_drop_threshold = stress_drop_threshold;
+  cfg.save_triangle_data = save_triangle_data;
+  cfg.max_avalanches = max_avalanches;
+  cfg.lattice_type = lattice_type;
+  cfg.potential_mode = potential_mode;
+  cfg.noise_level = noise_level;
+  cfg.use_rotation = use_rotation;
+  cfg.csl_m = csl_m;
+  cfg.csl_n = csl_n;
+  cfg.csl_kx = csl_kx;
+  cfg.csl_ky = csl_ky;
+  cfg.rotation_angle = rotation_angle;
+  cfg.bc = bc;
+  cfg.geometry_json = geometry_json;
+  cfg.save_vtk_every = save_vtk_every;
+  restart_zanzotto_simulation(cfg);
+}
+
+void restart_zanzotto_simulation(const ZanzottoRestartConfig& cfg) {
+  std::string path = cfg.checkpoint_path;
   if (path == "latest" || path == "checkpoints/latest") {
     path = "checkpoints/latest.chk";
   }
@@ -2687,28 +2766,28 @@ void restart_zanzotto_simulation(const std::string& checkpoint_path,
   double optimal_lattice_parameter = 1.0;
   double r_cutoff = 2.5;
   std::function<double(double)> pot_fn = square_energy;
-  if (potential_mode == 3) {
-    optimal_lattice_parameter = (lattice_type == "triangular") ? std::pow(4.0 / 3.0, 0.25) : 1.0;
+  if (cfg.potential_mode == 3) {
+    optimal_lattice_parameter = (cfg.lattice_type == "triangular") ? std::pow(4.0 / 3.0, 0.25) : 1.0;
     pot_fn = square_energy;
-  } else if (potential_mode == 1) {
+  } else if (cfg.potential_mode == 1) {
     r_cutoff = 2.5;
     pot_fn = lennard_jones_energy_v2;
     optimal_lattice_parameter = find_optimal_lattice_parameter(
-        lennard_jones_energy_v2, lattice_type, r_cutoff, lennard_jones_energy_der_v2, lennard_jones_energy_sder_v2);
-  } else if (potential_mode == 2) {
+        lennard_jones_energy_v2, cfg.lattice_type, r_cutoff, lennard_jones_energy_der_v2, lennard_jones_energy_sder_v2);
+  } else if (cfg.potential_mode == 2) {
     r_cutoff = 1.86602540378444;
     pot_fn = lennard_jones_energy_v3;
     optimal_lattice_parameter = find_optimal_lattice_parameter(
-        lennard_jones_energy_v3, lattice_type, r_cutoff, lennard_jones_energy_der_v3, lennard_jones_energy_sder_v3);
-  } else if (potential_mode == 4) {
+        lennard_jones_energy_v3, cfg.lattice_type, r_cutoff, lennard_jones_energy_der_v3, lennard_jones_energy_sder_v3);
+  } else if (cfg.potential_mode == 4) {
     r_cutoff = 2.5;
     pot_fn = square_energy;
     optimal_lattice_parameter = find_optimal_lattice_parameter(
-        square_energy, lattice_type, r_cutoff, square_energy_der, square_energy_sder);
+        square_energy, cfg.lattice_type, r_cutoff, square_energy_der, square_energy_sder);
   }
 
   ReferenceSetup ref_setup = make_reference_setup(
-      lattice_type, potential_mode, optimal_lattice_parameter, r_cutoff, pot_fn);
+      cfg.lattice_type, cfg.potential_mode, optimal_lattice_parameter, r_cutoff, pot_fn);
   const Eigen::Matrix<double, 3, 2> &dndx = ref_setup.dndx;
 
   ConfigurationSaver::CheckpointData chk;
@@ -2725,25 +2804,32 @@ void restart_zanzotto_simulation(const std::string& checkpoint_path,
   std::cout << "  - Target alpha_end = " << chk.alpha_end << " (step size: " << chk.step_size << ")" << std::endl;
   std::cout << std::string(60, '=') << "\n" << std::endl;
 
-  if (chk.mode == "positive") {
-    example_1_conti_zanzotto_loading(
-        0, chk.nx, chk.ny,
-        next_alpha, chk.alpha_end, chk.step_size,
-        0.0, chk.seed, chk.enable_remeshing, &chk,
-        checkpoint_interval, stress_drop_threshold, save_triangle_data,
-        max_avalanches,
-        lattice_type,
-        noise_level, use_rotation, csl_m, csl_n, csl_kx, csl_ky, rotation_angle, bc,
-        potential_mode, geometry_json, save_vtk_every);
-  } else {
-    example_1_conti_zanzotto_negative_loading(
-        0, chk.nx, chk.ny,
-        next_alpha, chk.alpha_end, chk.step_size,
-        chk.seed, chk.enable_remeshing, &chk,
-        checkpoint_interval, stress_drop_threshold, save_triangle_data,
-        max_avalanches,
-        lattice_type,
-        noise_level, use_rotation, csl_m, csl_n, csl_kx, csl_ky, rotation_angle, bc,
-        potential_mode, geometry_json, save_vtk_every);
-  }
+  ZanzottoLoadingConfig load_cfg;
+  load_cfg.caller_id = 0;
+  load_cfg.nx = chk.nx;
+  load_cfg.ny = chk.ny;
+  load_cfg.alpha_min = next_alpha;
+  load_cfg.alpha_max = chk.alpha_end;
+  load_cfg.step_size = chk.step_size;
+  load_cfg.triangulation_perturbation = (chk.mode == "positive") ? 0.0 : -1e-7;
+  load_cfg.seed = chk.seed;
+  load_cfg.enable_remeshing = chk.enable_remeshing;
+  load_cfg.restart_chk = &chk;
+  load_cfg.checkpoint_interval = cfg.checkpoint_interval;
+  load_cfg.stress_drop_threshold = cfg.stress_drop_threshold;
+  load_cfg.save_triangle_data = cfg.save_triangle_data;
+  load_cfg.max_avalanches = cfg.max_avalanches;
+  load_cfg.lattice_type = cfg.lattice_type;
+  load_cfg.noise_level = cfg.noise_level;
+  load_cfg.use_rotation = cfg.use_rotation;
+  load_cfg.csl_m = cfg.csl_m;
+  load_cfg.csl_n = cfg.csl_n;
+  load_cfg.csl_kx = cfg.csl_kx;
+  load_cfg.csl_ky = cfg.csl_ky;
+  load_cfg.rotation_angle = cfg.rotation_angle;
+  load_cfg.bc = cfg.bc;
+  load_cfg.potential_mode = cfg.potential_mode;
+  load_cfg.geometry_json = cfg.geometry_json;
+  load_cfg.save_vtk_every = cfg.save_vtk_every;
+  example_1_conti_zanzotto_loading(load_cfg);
 }
