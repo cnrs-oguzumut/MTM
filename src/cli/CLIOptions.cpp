@@ -2,7 +2,6 @@
 
 #include "../../include/experiments/pbc_stress_control.h"
 #include "../../include/lattice_energy/ReferenceFrame.h"
-#include "../../include/output/AvalancheRecorder.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -112,6 +111,7 @@ bool parse_cli_options(int argc, char** argv, CLIOptions& opts, std::string& err
         opts.acoustic_alpha_min = std::stod(arg.substr(12));
         opts.stiffness_alpha_min = opts.acoustic_alpha_min;
         opts.alpha_start = opts.acoustic_alpha_min;
+        opts.alpha_start_given = true;
       } else if (arg.rfind("--alpha-max=", 0) == 0) {
         opts.acoustic_alpha_max = std::stod(arg.substr(12));
         opts.stiffness_alpha_max = opts.acoustic_alpha_max;
@@ -249,24 +249,19 @@ bool parse_cli_options(int argc, char** argv, CLIOptions& opts, std::string& err
       } else if (arg.rfind("--max-stress-iters=", 0) == 0) {
         opts.max_macro_iters = std::stoi(arg.substr(15));
       } else if (arg == "--trace-avalanche" || arg == "--trace-avalanche=1" || arg == "--trace=1") {
-        AvalancheRecorder::instance().setEnabled(true);
+        opts.trace_avalanche = true;
       } else if (arg == "--trace-avalanche=0" || arg == "--trace=0") {
-        AvalancheRecorder::instance().setEnabled(false);
+        opts.trace_avalanche = false;
       } else if (arg == "--save-surgery-vtk" || arg == "--save-surgery-vtk=1" ||
                  arg == "--surgery-vtk" || arg == "--surgery-vtk=1" ||
                  arg == "--save-remesh-vtk" || arg == "--save-remesh-vtk=1") {
-        AvalancheRecorder::instance().setSaveSurgeryVTK(true);
+        opts.save_surgery_vtk = true;
       } else if (arg == "--save-surgery-vtk=0" || arg == "--surgery-vtk=0" || arg == "--no-surgery-vtk") {
-        AvalancheRecorder::instance().setSaveSurgeryVTK(false);
+        opts.save_surgery_vtk = false;
       } else if (arg.rfind("--alpha-end=", 0) == 0) {
-        opts.alpha_end = std::stod(arg.substr(12));
-      } else if (arg.rfind("--alpha-max=", 0) == 0) {
         opts.alpha_end = std::stod(arg.substr(12));
       } else if (arg.rfind("--alpha-start=", 0) == 0) {
         opts.alpha_start = std::stod(arg.substr(14));
-        opts.alpha_start_given = true;
-      } else if (arg.rfind("--alpha-min=", 0) == 0) {
-        opts.alpha_start = std::stod(arg.substr(12));
         opts.alpha_start_given = true;
       } else if (arg.rfind("--step-size=", 0) == 0) {
         opts.step_size = std::stod(arg.substr(12));
@@ -382,8 +377,8 @@ void print_cli_summary(const CLIOptions& opts) {
             << " | remeshing=" << (opts.enable_remeshing ? "enabled" : "disabled")
             << " | alpha_start=" << opts.alpha_start << " | alpha_end=" << opts.alpha_end
             << " | step_size=" << opts.step_size
-            << " | trace=" << (AvalancheRecorder::instance().isEnabled() ? "enabled" : "disabled")
-            << " | surgery_vtk=" << (AvalancheRecorder::instance().isSurgeryVTKEnabled() ? "enabled" : "disabled");
+            << " | trace=" << (opts.trace_avalanche ? "enabled" : "disabled")
+            << " | surgery_vtk=" << (opts.save_surgery_vtk ? "enabled" : "disabled");
   if (opts.max_avalanches > 0)
     std::cout << " | max_avalanches=" << opts.max_avalanches;
   std::cout << " | precond=" << to_string(opts.relax_options.type);

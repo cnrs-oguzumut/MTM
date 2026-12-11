@@ -13,6 +13,7 @@
 #include "../include/experiments/zanzotto_examples.h"
 #include "../include/lattice_energy/EnergyFunctions.h"
 #include "../include/lattice_energy/ReferenceFrame.h"
+#include "../include/output/AvalancheRecorder.h"
 
 int main(int argc, char** argv) {
   CLIOptions opts;
@@ -24,6 +25,8 @@ int main(int argc, char** argv) {
 
   set_reference_frame(opts.triangular_reference ? ReferenceFrame::Triangular : ReferenceFrame::SquareZ2);
   energy_functions::set_parameters(opts.beta, opts.bulk_K);
+  AvalancheRecorder::instance().setEnabled(opts.trace_avalanche);
+  AvalancheRecorder::instance().setSaveSurgeryVTK(opts.save_surgery_vtk);
   configure_relaxation_solver(opts.relax_options, opts.precond_from_step);
   configure_stability_monitor(opts.stability_options);
   set_pbc_stress_control_options(opts.stress_control_preset,

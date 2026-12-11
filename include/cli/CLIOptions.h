@@ -45,6 +45,8 @@ struct CLIOptions {
   bool save_triangle_data = false;
   int max_avalanches = 0;
   int save_vtk_every = 0;
+  bool trace_avalanche = false;
+  bool save_surgery_vtk = false;
   double triangulation_perturbation = -1e-7;
   double beta = -0.25;
   double bulk_K = 5.0;
