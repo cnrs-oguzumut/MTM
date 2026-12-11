@@ -394,8 +394,8 @@ set(EXPERIMENT_SOURCES
 file(GLOB_RECURSE LIB_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
 )
-list(FILTER LIB_SOURCES EXCLUDE REGEX ".*main\\.cpp$")
-list(FILTER LIB_SOURCES EXCLUDE REGEX ".*main_splines\\.cpp$")
+list(FILTER LIB_SOURCES EXCLUDE REGEX ".*/main\\.cpp$")
+list(FILTER LIB_SOURCES EXCLUDE REGEX ".*/main_splines\\.cpp$")
 list(REMOVE_ITEM LIB_SOURCES ${EXPERIMENT_SOURCES})
 add_library(lattice_lib STATIC
     ${LIB_SOURCES}
