@@ -27,7 +27,11 @@ XCODE_SDK="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/
 XCODE_PLUGINS="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins"
 
 if [ -x "$XCODE_SWIFTC" ] && [ -d "$XCODE_PLUGINS" ]; then
-    "$XCODE_SWIFTC" -O -target "$SWIFT_TARGET" -sdk "$XCODE_SDK" -plugin-path "$XCODE_PLUGINS" -module-cache-path /tmp/swift-module-cache Sources/*.swift -o "$MACOS/LatticeLauncher"
+    SWIFT_SOURCES=()
+    while IFS= read -r f; do
+        SWIFT_SOURCES+=("$f")
+    done < <(find Sources -name '*.swift' | sort)
+    "$XCODE_SWIFTC" -O -target "$SWIFT_TARGET" -sdk "$XCODE_SDK" -plugin-path "$XCODE_PLUGINS" -module-cache-path /tmp/swift-module-cache "${SWIFT_SOURCES[@]}" -o "$MACOS/LatticeLauncher"
 else
     swift build -c release --arch arm64 -Xswiftc -target -Xswiftc "$SWIFT_TARGET" --cache-path /tmp/swift-cache
     BIN_PATH="$(swift build -c release --arch arm64 --show-bin-path)/LatticeLauncher"
