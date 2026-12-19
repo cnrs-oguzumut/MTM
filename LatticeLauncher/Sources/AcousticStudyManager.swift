@@ -324,12 +324,38 @@ public class AcousticStudyManager: ObservableObject {
         let pSteps = (2.0 * Double.pi / max(0.001, dp)) + 1.0
         return Int(tSteps * pSteps)
     }
+
+    /// Maximum Euclidean radius occupied by plotted data/path points in the active coordinate mode.
+    public var dataMaxRadius: Double {
+        var maxR = 0.0
+        for pt in points {
+            let px = useReducedCoordinates ? pt.x_red : pt.x
+            let py = useReducedCoordinates ? pt.y_red : pt.y
+            if px.isFinite && py.isFinite {
+                maxR = max(maxR, hypot(px, py))
+            }
+        }
+        if let sp = shearPath {
+            for pt in sp.points {
+                let px = useReducedCoordinates ? pt.x_red : pt.x
+                let py = useReducedCoordinates ? pt.y_red : pt.y
+                if px.isFinite && py.isFinite {
+                    maxR = max(maxR, hypot(px, py))
+                }
+            }
+        }
+        if maxR <= 1e-6 { return 1.0 }
+        return max(0.25, min(1.0, maxR))
+    }
     
     // View Options
     @Published public var useReducedCoordinates: Bool = false
     @Published public var colorField: ColorFieldMode = .acousticStability
     @Published public var renderStyle: RenderStyleMode = .smoothSurface
     @Published public var highlightZeroBoundary: Bool = true
+    @Published public var showFundamentalDomain: Bool = true
+    @Published public var useLogStabilityScale: Bool = true
+    @Published public var showCriticalLabels: Bool = true
     @Published public var pointRadius: Double = 3.5
     @Published public var colormapPreset: String = "RdYlBu"
     

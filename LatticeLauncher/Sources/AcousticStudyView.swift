@@ -466,22 +466,14 @@ public struct AcousticStudyView: View {
                             if !manager.points.isEmpty {
                                 HStack(spacing: 5) {
                                     Circle().fill(Color.blue).frame(width: 7, height: 7)
-                                    Text("\(manager.summary.stable_points) stable")
-                                        .font(.caption.monospaced().bold())
-                                    Text("/")
-                                        .foregroundColor(.secondary)
-                                        .font(.caption2)
-                                    Circle().fill(Color.red).frame(width: 7, height: 7)
-                                    Text("\(manager.summary.unstable_points) unstable")
-                                        .font(.caption.monospaced().bold())
-                                    
                                     let pct = manager.summary.total_points > 0 ? (Double(manager.summary.stable_points) / Double(manager.summary.total_points) * 100.0) : 0
-                                    Text(String(format: "(%.0f%%)", pct))
-                                        .font(.caption2.monospaced())
-                                        .foregroundColor(.secondary)
+                                    Circle().fill(manager.summary.stable_points > 0 ? Color(red: 0.18, green: 0.77, blue: 0.71) : Color.red).frame(width: 7, height: 7)
+                                    Text(String(format: "%d / %d stable (%.0f%%)", manager.summary.stable_points, manager.summary.total_points, pct))
+                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                        .lineLimit(1)
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
                                 .background(Color.secondary.opacity(0.12), in: Capsule())
                                 .fixedSize()
                             }
