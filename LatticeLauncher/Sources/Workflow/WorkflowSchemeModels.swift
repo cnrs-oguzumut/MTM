@@ -111,7 +111,7 @@ public struct SolverDefaults: Codable, Equatable {
     public var blasThreads: Int = max(1, ProcessInfo.processInfo.activeProcessorCount - 2)
     public var checkpointInterval: Int = 200
     public var stressDropThreshold: Double = 0.10
-    public var saveVTKEvery: Int = 0
+    public var saveVTKEvery: Int = 10
     public var saveSurgeryVTK: Bool = false
     public var traceAvalanche: Bool = false
     public var saveTriangleData: Bool = false
@@ -543,6 +543,11 @@ public struct AcousticStageConfig: Codable, Equatable {
 
 // MARK: - Stage Validation Diagnostics
 
+public enum ValidationQuickFix: Equatable {
+    case switchToFiniteSpecimen
+    case enableSpecimenTractions(stageID: UUID)
+}
+
 public struct StageValidationIssue: Identifiable, Equatable {
     public enum Severity: String {
         case warning
@@ -553,6 +558,21 @@ public struct StageValidationIssue: Identifiable, Equatable {
     public let severity: Severity
     public let message: String
     public let suggestion: String?
+    public let quickFix: ValidationQuickFix?
+
+    public init(
+        stageID: UUID?,
+        severity: Severity,
+        message: String,
+        suggestion: String?,
+        quickFix: ValidationQuickFix? = nil
+    ) {
+        self.stageID = stageID
+        self.severity = severity
+        self.message = message
+        self.suggestion = suggestion
+        self.quickFix = quickFix
+    }
 }
 
 public enum StageValidationEngine {
@@ -604,7 +624,8 @@ public enum StageValidationEngine {
                     issues.append(StageValidationIssue(
                         stageID: stage.id, severity: .warning,
                         message: "Custom specimen BCs applied on a Periodic Box base.",
-                        suggestion: "Switch Specimen to Finite Specimen or disable custom BCs."
+                        suggestion: "Switch Specimen to Finite Specimen or disable custom BCs.",
+                        quickFix: .switchToFiniteSpecimen
                     ))
                 }
                 if cfg.useCustomBCs { hasFiniteBCs = true }
@@ -620,7 +641,8 @@ public enum StageValidationEngine {
                     issues.append(StageValidationIssue(
                         stageID: stage.id, severity: .warning,
                         message: "PBC stress control expects a periodic cell.",
-                        suggestion: "Enable 'Use Specimen Tractions / Dead Load' for finite specimens."
+                        suggestion: "Enable 'Use Specimen Tractions / Dead Load' for finite specimens.",
+                        quickFix: .enableSpecimenTractions(stageID: stage.id)
                     ))
                 }
             case .nanoindentation(let cfg):

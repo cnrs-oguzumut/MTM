@@ -414,7 +414,7 @@ public struct StiffnessStudyView: View {
                 .padding(12)
                 .background(BlueHour.controlSurface)
             }
-            .frame(minWidth: 350, idealWidth: 380, maxWidth: 430)
+            .frame(minWidth: 300, idealWidth: 360, maxWidth: 430)
             
             // RIGHT MAIN AREA: Visualizations & Data
             VStack(spacing: 0) {
@@ -512,14 +512,14 @@ public struct StiffnessStudyView: View {
                                 showHigherModes: showHigherModes,
                                 hoveredPoint: $hoveredPoint
                             )
-                            .frame(minWidth: 350)
+                            .frame(minWidth: 280)
                             
                             StiffnessEnergyChartView(
                                 points: manager.points,
                                 summary: manager.summary,
                                 hoveredPoint: $hoveredPoint
                             )
-                            .frame(minWidth: 350)
+                            .frame(minWidth: 280)
                         }
                     } else if selectedDisplayTab == 5 {
                         StiffnessModeInspectorView(manager: manager)

@@ -424,6 +424,24 @@ void test_multistage_handoff_recarve_and_checkpoint_stiffness() {
         cfg.compact_output = true; cfg.noise_level = 0.0;
         example_1_conti_zanzotto_loading(cfg);
         MTM_CHECK(std::filesystem::exists(rem_dir / "checkpoints" / "final.chk"));
+        MTM_CHECK(!std::filesystem::exists(rem_dir / "vtk_output"));
+    }
+
+    // Verify non-compact 3-step run with save_vtk_every=0 writes both step-0 and final-step VTKs
+    {
+        const auto vtk_dir = base_tmp / "noncompact_final_vtk";
+        std::filesystem::create_directories(vtk_dir);
+        ScopedCwd cwd(vtk_dir);
+        ZanzottoLoadingConfig cfg;
+        cfg.nx = 6; cfg.ny = 6;
+        cfg.alpha_min = 0.0; cfg.alpha_max = 0.02; cfg.step_size = 0.01;
+        cfg.seed = 42; cfg.enable_remeshing = false;
+        cfg.save_vtk_every = 0;
+        cfg.checkpoint_interval = 0; cfg.save_final_checkpoint = false;
+        cfg.compact_output = false; cfg.noise_level = 0.0;
+        example_1_conti_zanzotto_loading(cfg);
+        MTM_CHECK(std::filesystem::exists(vtk_dir / "vtk_output" / "configuration_00000.vtk"));
+        MTM_CHECK(std::filesystem::exists(vtk_dir / "vtk_output" / "configuration_00001.vtk"));
     }
 
     std::filesystem::remove_all(base_tmp, ec);

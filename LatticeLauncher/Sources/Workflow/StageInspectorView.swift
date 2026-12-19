@@ -191,7 +191,7 @@ public struct StageInspectorView: View {
             }
             HStack {
                 intField("Checkpoint / N", value: $scheme.solverDefaults.checkpointInterval, range: 0...10000)
-                intField("VTK / N", value: $scheme.solverDefaults.saveVTKEvery, range: 0...10000)
+                intField("VTK Every N", value: $scheme.solverDefaults.saveVTKEvery, range: 0...10000)
             }
             doubleField("Drop Threshold", value: $scheme.solverDefaults.stressDropThreshold)
             Toggle("Save Triangle Data", isOn: $scheme.solverDefaults.saveTriangleData).controlSize(.small)
@@ -226,6 +226,38 @@ public struct StageInspectorView: View {
             issueBanners(stageIssues)
 
             stageKindEditor(index: idx)
+                .id(stageID)
+
+            if !scheme.stages[idx].kind.isAnalysisOnly {
+                VStack(alignment: .leading, spacing: 6) {
+                    sectionTitle("Snapshots & Output")
+                    intField("Save VTK Every N Steps", value: $scheme.solverDefaults.saveVTKEvery, range: 0...10000)
+                    HStack(spacing: 4) {
+                        ForEach([0, 5, 10, 25], id: \.self) { preset in
+                            let isActive = (scheme.solverDefaults.saveVTKEvery == preset)
+                            Button {
+                                scheme.solverDefaults.saveVTKEvery = preset
+                            } label: {
+                                Text(preset == 0 ? "Auto (0)" : "\(preset)")
+                                    .font(.system(size: 10, weight: isActive ? .semibold : .regular, design: .monospaced))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .foregroundColor(isActive ? .white : AppTheme.textPrimary)
+                                    .background(
+                                        Capsule()
+                                            .fill(isActive ? AppTheme.accent : AppTheme.elevatedSurface.opacity(0.6))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Spacer()
+                    }
+                    Text("0 = avalanches & final step only · applies across pipeline")
+                        .font(.caption2)
+                        .foregroundColor(AppTheme.textSecondary)
+                }
+                .proCard()
+            }
 
             if idx > 0 || !scheme.specimen.initialCheckpointPath.isEmpty {
                 stageHandoffCard(index: idx)
@@ -666,7 +698,7 @@ public struct StageInspectorView: View {
                 Image(systemName: issue.severity == .error ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
                     .foregroundColor(issue.severity == .error ? AppTheme.statusError : AppTheme.statusWarning)
                     .font(.caption)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(issue.message)
                         .font(.caption.weight(.medium))
                         .foregroundColor(AppTheme.textPrimary)
@@ -674,6 +706,27 @@ public struct StageInspectorView: View {
                         Text(hint)
                             .font(.caption2)
                             .foregroundColor(AppTheme.textSecondary)
+                    }
+                    if let fix = issue.quickFix {
+                        switch fix {
+                        case .switchToFiniteSpecimen:
+                            Button("Switch to Finite Specimen") {
+                                scheme.specimen.boundaryRegime = .finite
+                                scheme.specimen.geometry.enabled = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        case .enableSpecimenTractions(let sid):
+                            Button("Enable Specimen Tractions") {
+                                if let sIdx = scheme.stages.firstIndex(where: { $0.id == sid }),
+                                   case .stressLoad(var cfg) = scheme.stages[sIdx].kind {
+                                    cfg.useSpecimenTractions = true
+                                    scheme.stages[sIdx].kind = .stressLoad(cfg)
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
                     }
                 }
             }
@@ -691,8 +744,7 @@ public struct StageInspectorView: View {
             Text(label)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundColor(AppTheme.textSecondary)
-            TextField("", value: value, format: .number)
-                .textFieldStyle(.roundedBorder)
+            DoubleField(title: "", value: value, width: nil)
                 .controlSize(.small)
                 .font(.system(size: 11, design: .monospaced))
         }
@@ -703,11 +755,7 @@ public struct StageInspectorView: View {
             Text(label)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundColor(AppTheme.textSecondary)
-            TextField("", value: Binding(
-                get: { value.wrappedValue },
-                set: { value.wrappedValue = min(range.upperBound, max(range.lowerBound, $0)) }
-            ), format: .number)
-                .textFieldStyle(.roundedBorder)
+            IntField(title: "", value: value, width: nil, minValue: range.lowerBound, maxValue: range.upperBound)
                 .controlSize(.small)
                 .font(.system(size: 11, design: .monospaced))
         }

@@ -31,7 +31,7 @@ struct LatticeLauncherApp: App {
                 .tint(AppTheme.accent)
                 .groupBoxStyle(BlueHourGroupBoxStyle())
                 .background(AppTheme.windowBackground)
-                .frame(minWidth: 1180, idealWidth: 1440, minHeight: 760, idealHeight: 900)
+                .frame(minWidth: 920, idealWidth: 1320, minHeight: 640, idealHeight: 860)
                 .onChange(of: appAppearanceRaw) { _ in
                     AppAppearancePreference.apply(appAppearance)
                 }

@@ -47,11 +47,16 @@ public struct StitchedResultsView: View {
             HStack(spacing: 10) {
                 Picker("", selection: $subTab) {
                     ForEach(StitchedSubTab.allCases) { t in
-                        Text(t.rawValue).tag(t)
+                        if t == .snapshots && !runner.crossStageVTKFrames.isEmpty {
+                            Text("VTK Snapshots (\(runner.crossStageVTKFrames.count))").tag(t)
+                        } else {
+                            Text(t.rawValue).tag(t)
+                        }
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 320)
+                .controlSize(.small)
+                .frame(maxWidth: 300)
 
                 if subTab == .curve {
                     Picker("", selection: $metric) {
@@ -60,7 +65,8 @@ public struct StitchedResultsView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(maxWidth: 250)
+                    .controlSize(.small)
+                    .frame(maxWidth: 220)
 
                     Picker("", selection: $xAxis) {
                         ForEach(StitchedXAxis.allCases) { x in
@@ -68,7 +74,8 @@ public struct StitchedResultsView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(maxWidth: 210)
+                    .controlSize(.small)
+                    .frame(maxWidth: 180)
                 }
 
                 Spacer()

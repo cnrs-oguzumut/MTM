@@ -439,7 +439,7 @@ public struct AcousticStudyView: View {
                 .padding(.vertical, 10)
                 .background(BlueHour.controlSurface)
             }
-            .frame(minWidth: 360, idealWidth: 390, maxWidth: 440)
+            .frame(minWidth: 300, idealWidth: 360, maxWidth: 440)
             
             // RIGHT MAIN: Poincaré Stability Map & Console
             VStack(spacing: 0) {
@@ -578,9 +578,9 @@ public struct AcousticStudyView: View {
                     case .split:
                         HSplitView {
                             PoincareStabilityMapView(manager: manager)
-                                .frame(minWidth: 340)
+                                .frame(minWidth: 280)
                             PathEnergyChartView(manager: manager)
-                                .frame(minWidth: 340)
+                                .frame(minWidth: 280)
                         }
                     }
                 }

@@ -166,16 +166,28 @@ public enum SchemeCompiler {
                     if cfg.useCustomBCs && !cfg.boundaryRules.isEmpty {
                         g.boundary_rules = cfg.boundaryRules
                     } else if cfg.useCustomBCs {
-                        g.boundary_rules = [
-                            BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: 2.0),
-                            BoundaryZoneRuleModel(
-                                region: (cfg.affineMode == "bending" || cfg.affineMode.hasPrefix("k_field")) ? .outerPerimeter : .top,
-                                kind: .affine,
-                                thickness_a0: 2.0,
-                                affine_mode: cfg.affineMode,
-                                normal_ratio: cfg.normalRatio
-                            )
-                        ]
+                        if cfg.affineMode == "bending" || cfg.affineMode.hasPrefix("k_field") {
+                            g.boundary_rules = [
+                                BoundaryZoneRuleModel(
+                                    region: .outerPerimeter,
+                                    kind: .affine,
+                                    thickness_a0: 2.0,
+                                    affine_mode: cfg.affineMode,
+                                    normal_ratio: cfg.normalRatio
+                                )
+                            ]
+                        } else {
+                            g.boundary_rules = [
+                                BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: 2.0),
+                                BoundaryZoneRuleModel(
+                                    region: .top,
+                                    kind: .affine,
+                                    thickness_a0: 2.0,
+                                    affine_mode: cfg.affineMode,
+                                    normal_ratio: cfg.normalRatio
+                                )
+                            ]
+                        }
                     }
                     geomJSON = encodeGeometry(g)
                     args.append("--bc=fixed")

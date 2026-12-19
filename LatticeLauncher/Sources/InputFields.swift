@@ -4,13 +4,13 @@ import SwiftUI
 public struct DoubleField: View {
     public let title: String
     @Binding public var value: Double
-    public var width: CGFloat
+    public var width: CGFloat?
     public var minValue: Double?
     public var maxValue: Double?
     @State private var text: String = ""
     @FocusState private var isFocused: Bool
     
-    public init(title: String, value: Binding<Double>, width: CGFloat = 80, minValue: Double? = nil, maxValue: Double? = nil) {
+    public init(title: String, value: Binding<Double>, width: CGFloat? = 80, minValue: Double? = nil, maxValue: Double? = nil) {
         self.title = title
         self._value = value
         self.width = width
@@ -30,14 +30,15 @@ public struct DoubleField: View {
     public var body: some View {
         TextField(title, text: $text)
             .textFieldStyle(.roundedBorder)
-            .frame(width: width)
+            .frame(width: width, alignment: .leading)
+            .frame(maxWidth: width == nil ? .infinity : nil)
             .focused($isFocused)
             .onAppear {
                 text = Self.formatValue(value)
             }
             .onChange(of: value) { _, newVal in
                 let currentParsed = Double(text.replacingOccurrences(of: ",", with: "."))
-                if currentParsed == nil || abs((currentParsed ?? 0) - newVal) > 1e-9 {
+                if !isFocused || currentParsed == nil || abs((currentParsed ?? 0) - newVal) > 1e-12 * max(1.0, abs(newVal)) {
                     text = Self.formatValue(newVal)
                 }
             }
@@ -90,20 +91,25 @@ public struct DoubleField: View {
 public struct IntField: View {
     public let title: String
     @Binding public var value: Int
-    public var width: CGFloat
+    public var width: CGFloat?
+    public var minValue: Int?
+    public var maxValue: Int?
     @State private var text: String = ""
     @FocusState private var isFocused: Bool
     
-    public init(title: String, value: Binding<Int>, width: CGFloat = 70) {
+    public init(title: String, value: Binding<Int>, width: CGFloat? = 70, minValue: Int? = nil, maxValue: Int? = nil) {
         self.title = title
         self._value = value
         self.width = width
+        self.minValue = minValue
+        self.maxValue = maxValue
     }
     
     public var body: some View {
         TextField(title, text: $text)
             .textFieldStyle(.roundedBorder)
-            .frame(width: width)
+            .frame(width: width, alignment: .leading)
+            .frame(maxWidth: width == nil ? .infinity : nil)
             .focused($isFocused)
             .onAppear {
                 text = String(value)
@@ -119,14 +125,19 @@ public struct IntField: View {
                     text = filtered
                 }
                 if let parsed = Int(filtered) {
+                    if let minV = minValue, parsed < minV { return }
+                    if let maxV = maxValue, parsed > maxV { return }
                     value = parsed
                 }
             }
             .onChange(of: isFocused) { _, focused in
                 if !focused {
                     if let parsed = Int(text) {
-                        value = parsed
-                        text = String(parsed)
+                        var clamped = parsed
+                        if let minV = minValue { clamped = max(minV, clamped) }
+                        if let maxV = maxValue { clamped = min(maxV, clamped) }
+                        value = clamped
+                        text = String(clamped)
                     } else {
                         text = String(value)
                     }
@@ -134,8 +145,11 @@ public struct IntField: View {
             }
             .onSubmit {
                 if let parsed = Int(text) {
-                    value = parsed
-                    text = String(parsed)
+                    var clamped = parsed
+                    if let minV = minValue { clamped = max(minV, clamped) }
+                    if let maxV = maxValue { clamped = min(maxV, clamped) }
+                    value = clamped
+                    text = String(clamped)
                 } else {
                     text = String(value)
                 }

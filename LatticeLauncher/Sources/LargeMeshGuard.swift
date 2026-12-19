@@ -64,13 +64,16 @@ public struct NodesHiddenNote: View {
             Image(systemName: "eye.slash")
             Text("\(LargeMeshPolicy.formatted(nodeCount)) \(noun) hidden to keep the viewer fast")
             Button("Show anyway") { askConfirmation = true }
-                .buttonStyle(.link)
+                .buttonStyle(.plain)
+                .foregroundColor(Color(red: 0.48, green: 0.86, blue: 1.0))
+                .underline()
         }
         .font(.system(size: 10.5))
-        .foregroundColor(BlueHour.mist)
+        .foregroundColor(Color.white.opacity(0.92))
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(Capsule().fill(Color.black.opacity(0.74)))
+        .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 1))
         .largeNodeConfirmation(isPresented: $askConfirmation, nodeCount: nodeCount, noun: noun, onConfirm: onShowAnyway)
     }
 }

@@ -42,7 +42,7 @@ public struct BatchSweepView: View {
     public var body: some View {
         HSplitView {
             sweepConfiguratorSidebar
-                .frame(minWidth: 290, idealWidth: 330, maxWidth: 400)
+                .frame(minWidth: 260, idealWidth: 310, maxWidth: 390)
 
             VSplitView {
                 VStack(spacing: 0) {
@@ -60,7 +60,7 @@ public struct BatchSweepView: View {
                 )
                 .frame(minHeight: 240, idealHeight: 310)
             }
-            .frame(minWidth: 620)
+            .frame(minWidth: 500)
         }
         .background(AppTheme.windowBackground)
     }
@@ -93,13 +93,11 @@ public struct BatchSweepView: View {
                     if case .latinHypercube(let n, let seed) = scheme.sweep.combinationMode {
                         HStack {
                             Text("Samples").font(.caption)
-                            TextField("", value: Binding(
+                            IntField(title: "", value: Binding(
                                 get: { n },
                                 set: { scheme.sweep.combinationMode = .latinHypercube(sampleCount: max(1, min(10_000, $0)), rngSeed: seed) }
-                            ), format: .number)
-                            .textFieldStyle(.roundedBorder)
+                            ), width: 80, minValue: 1, maxValue: 10_000)
                             .controlSize(.small)
-                            .frame(width: 80)
                         }
                     }
 
@@ -401,8 +399,7 @@ public struct BatchSweepView: View {
     private func miniInt(_ label: String, value: Binding<Int>) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label).font(.system(size: 8.5)).foregroundColor(AppTheme.textSecondary)
-            TextField("", value: value, format: .number)
-                .textFieldStyle(.roundedBorder)
+            IntField(title: "", value: value, width: nil)
                 .controlSize(.mini)
                 .font(.system(size: 10, design: .monospaced))
         }
@@ -411,8 +408,7 @@ public struct BatchSweepView: View {
     private func miniDouble(_ label: String, value: Binding<Double>) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label).font(.system(size: 8.5)).foregroundColor(AppTheme.textSecondary)
-            TextField("", value: value, format: .number)
-                .textFieldStyle(.roundedBorder)
+            DoubleField(title: "", value: value, width: nil)
                 .controlSize(.mini)
                 .font(.system(size: 10, design: .monospaced))
         }

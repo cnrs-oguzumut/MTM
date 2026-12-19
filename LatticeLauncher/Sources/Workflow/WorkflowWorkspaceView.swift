@@ -55,7 +55,7 @@ public struct WorkflowWorkspaceView: View {
                         workflowRunner.runFromStage(stageID: sid, scheme: scheme)
                     }
                 )
-                .frame(minWidth: 230, idealWidth: 265, maxWidth: 330)
+                .frame(minWidth: 205, idealWidth: 245, maxWidth: 320)
 
                 VStack(spacing: 0) {
                     if showConsole {
@@ -67,7 +67,7 @@ public struct WorkflowWorkspaceView: View {
                         centerViewport
                     }
                 }
-                .frame(minWidth: 480)
+                .frame(minWidth: 360)
 
                 StageInspectorView(
                     scheme: $scheme,
@@ -79,7 +79,7 @@ public struct WorkflowWorkspaceView: View {
                     onOpenStiffnessTab: onOpenStiffnessTab,
                     onOpenAcousticTab: onOpenAcousticTab
                 )
-                .frame(minWidth: 290, idealWidth: 325, maxWidth: 400)
+                .frame(minWidth: 260, idealWidth: 305, maxWidth: 380)
             }
         }
         .onAppear {
@@ -122,7 +122,7 @@ public struct WorkflowWorkspaceView: View {
             TextField("Scheme Name", text: $scheme.name)
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.small)
-                .frame(minWidth: 160, idealWidth: 240, maxWidth: 300)
+                .frame(minWidth: 110, idealWidth: 185, maxWidth: 250)
 
             Menu {
                 ForEach(SchemeTemplates.allTemplates) { tpl in
@@ -137,17 +137,20 @@ public struct WorkflowWorkspaceView: View {
             }
             .menuStyle(.borderedButton)
             .controlSize(.small)
+            .fixedSize()
 
             Button(action: openSchemeFile) {
                 Label("Open…", systemImage: "folder")
             }
             .controlSize(.small)
+            .fixedSize()
             .keyboardShortcut("o", modifiers: [.command])
 
             Button(action: saveSchemeFile) {
                 Label("Save…", systemImage: "square.and.arrow.down")
             }
             .controlSize(.small)
+            .fixedSize()
             .keyboardShortcut("s", modifiers: [.command])
 
             Spacer(minLength: 6)
@@ -158,7 +161,9 @@ public struct WorkflowWorkspaceView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 220)
+            .controlSize(.small)
+            .frame(maxWidth: 195)
+            .fixedSize()
 
             Spacer(minLength: 6)
 
@@ -168,18 +173,21 @@ public struct WorkflowWorkspaceView: View {
                 Label("Log", systemImage: "terminal")
             }
             .controlSize(.small)
+            .fixedSize()
 
             if workflowRunner.isRunning {
                 Button(action: workflowRunner.pauseAfterCurrent) {
                     Label("Pause", systemImage: "pause.circle")
                 }
                 .controlSize(.small)
+                .fixedSize()
                 .disabled(workflowRunner.pauseAfterCurrentStage)
 
                 Button(action: workflowRunner.stop) {
                     Label("Stop", systemImage: "stop.fill")
                 }
                 .controlSize(.small)
+                .fixedSize()
                 .tint(AppTheme.statusError)
             } else {
                 Button(action: launchAll) {
@@ -187,6 +195,7 @@ public struct WorkflowWorkspaceView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .fixedSize()
                 .disabled(hasErrors || scheme.stages.filter(\.isEnabled).isEmpty)
             }
         }
@@ -211,14 +220,14 @@ public struct WorkflowWorkspaceView: View {
             )
         case .split:
             HSplitView {
-                previewPane.frame(minWidth: 280)
+                previewPane.frame(minWidth: 220)
                 StitchedResultsView(
                     scheme: scheme,
                     runner: workflowRunner,
                     onOpenStiffnessTab: onOpenStiffnessTab,
                     onOpenAcousticTab: onOpenAcousticTab
                 )
-                .frame(minWidth: 280)
+                .frame(minWidth: 220)
             }
         }
     }
@@ -373,7 +382,30 @@ public struct WorkflowWorkspaceView: View {
                 g.boundary_rules = surg.boundaryRules
             case .strainLoad(let st) where st.useCustomBCs:
                 g.enabled = true
-                if !st.boundaryRules.isEmpty { g.boundary_rules = st.boundaryRules }
+                if !st.boundaryRules.isEmpty {
+                    g.boundary_rules = st.boundaryRules
+                } else if st.affineMode == "bending" || st.affineMode.hasPrefix("k_field") {
+                    g.boundary_rules = [
+                        BoundaryZoneRuleModel(
+                            region: .outerPerimeter,
+                            kind: .affine,
+                            thickness_a0: 2.0,
+                            affine_mode: st.affineMode,
+                            normal_ratio: st.normalRatio
+                        )
+                    ]
+                } else {
+                    g.boundary_rules = [
+                        BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: 2.0),
+                        BoundaryZoneRuleModel(
+                            region: .top,
+                            kind: .affine,
+                            thickness_a0: 2.0,
+                            affine_mode: st.affineMode,
+                            normal_ratio: st.normalRatio
+                        )
+                    ]
+                }
             default:
                 break
             }

@@ -43,7 +43,7 @@ public struct SchemeOutlineView: View {
 
             List(selection: $selection) {
                 Section("Initial State") {
-                    specimenRow
+                    specimenRow(isSelected: selection == .specimen)
                         .tag(SchemeOutlineSelection.specimen)
                 }
 
@@ -55,7 +55,7 @@ public struct SchemeOutlineView: View {
                             .padding(.vertical, 4)
                     } else {
                         ForEach($scheme.stages) { $stage in
-                            stageRow(stage: $stage)
+                            stageRow(stage: $stage, isSelected: selection == .stage(stage.id))
                                 .tag(SchemeOutlineSelection.stage(stage.id))
                         }
                         .onMove(perform: moveStages)
@@ -63,7 +63,7 @@ public struct SchemeOutlineView: View {
                 }
 
                 Section("Output") {
-                    resultsRow
+                    resultsRow(isSelected: selection == .results)
                         .tag(SchemeOutlineSelection.results)
                 }
             }
@@ -87,19 +87,19 @@ public struct SchemeOutlineView: View {
         }
     }
 
-    private var specimenRow: some View {
+    private func specimenRow(isSelected: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "atom")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(AppTheme.accent)
+                .foregroundColor(isSelected ? .white : AppTheme.accent)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Initial Specimen")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(AppTheme.textPrimary)
+                    .foregroundColor(isSelected ? .white : AppTheme.textPrimary)
                 Text("\(scheme.specimen.nx)×\(scheme.specimen.ny) \(scheme.specimen.latticeSymmetry.rawValue) · \(scheme.specimen.isPeriodicBase ? "PBC" : "Finite")")
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(AppTheme.textSecondary)
+                    .foregroundColor(isSelected ? Color.white.opacity(0.84) : AppTheme.textSecondary)
             }
             Spacer()
             if !specimenIssues.isEmpty {
@@ -109,7 +109,7 @@ public struct SchemeOutlineView: View {
         .padding(.vertical, 2)
     }
 
-    private func stageRow(stage: Binding<WorkflowStage>) -> some View {
+    private func stageRow(stage: Binding<WorkflowStage>, isSelected: Bool) -> some View {
         let s = stage.wrappedValue
         let idx = scheme.stages.firstIndex(where: { $0.id == s.id }) ?? 0
         let state = runner.stageStates[s.id] ?? .pending
@@ -122,22 +122,22 @@ public struct SchemeOutlineView: View {
 
             Image(systemName: s.kind.icon)
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundColor(s.isEnabled ? AppTheme.accent : AppTheme.textSecondary.opacity(0.6))
+                .foregroundColor(isSelected ? .white : (s.isEnabled ? AppTheme.accent : AppTheme.textSecondary.opacity(0.6)))
                 .frame(width: 16)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text("\(idx + 1).")
                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                        .foregroundColor(AppTheme.textSecondary)
+                        .foregroundColor(isSelected ? Color.white.opacity(0.84) : AppTheme.textSecondary)
                     Text(s.name)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(s.isEnabled ? AppTheme.textPrimary : AppTheme.textSecondary)
+                        .foregroundColor(isSelected ? .white : (s.isEnabled ? AppTheme.textPrimary : AppTheme.textSecondary))
                         .lineLimit(1)
                 }
                 Text(stageSubtitle(s, state: state))
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundColor(state.isRunning ? AppTheme.statusRunning : AppTheme.textSecondary)
+                    .foregroundColor(isSelected ? (state.isRunning ? Color.white.opacity(0.95) : Color.white.opacity(0.84)) : (state.isRunning ? AppTheme.statusRunning : AppTheme.textSecondary))
                     .lineLimit(1)
             }
 
@@ -185,19 +185,19 @@ public struct SchemeOutlineView: View {
         }
     }
 
-    private var resultsRow: some View {
+    private func resultsRow(isSelected: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "chart.xyaxis.line")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(AppTheme.statusDone)
+                .foregroundColor(isSelected ? .white : AppTheme.statusDone)
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Combined Results")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(AppTheme.textPrimary)
+                    .foregroundColor(isSelected ? .white : AppTheme.textPrimary)
                 Text("\(runner.stitchedPoints.count) pts · \(runner.crossStageVTKFrames.count) VTK")
                     .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(AppTheme.textSecondary)
+                    .foregroundColor(isSelected ? Color.white.opacity(0.84) : AppTheme.textSecondary)
             }
             Spacer()
         }

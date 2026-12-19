@@ -487,6 +487,7 @@ struct ContentView: View {
                 StiffnessStudyView()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             if !didCheckStartupWelcome {
                 didCheckStartupWelcome = true

@@ -2186,7 +2186,10 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
     // (not at the zero-stress relaxation after a relaxation at prescribed strain: unloading, not an avalanche)
     const bool can_detect_avalanche = (i > 0) && !is_first_loading_step && !stress_zero_after_strain_step;
     bool remesh_accepted = (hasChanges > 0);
-    bool stress_drop_criterion = (fractional_stress_drop >= stress_drop_threshold);
+    bool energy_drop_criterion =
+        (fractional_energy_drop >= stress_drop_threshold) &&
+        (remesh_accepted || (pre_energy - post_energy) >= stress_drop_threshold * std::max(1e-4, std::abs(pre_energy)));
+    bool stress_drop_criterion = (fractional_stress_drop >= stress_drop_threshold) || energy_drop_criterion;
     bool stress_drop_detected = enable_remeshing
         ? (can_detect_avalanche && remesh_accepted && energy_dropped && stress_drop_criterion)
         : (can_detect_avalanche && energy_dropped && stress_drop_criterion);
@@ -2465,6 +2468,9 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
               << hasChanges << "," << stress_drop_detected << "\n";
     frac_file.flush();
 
+    const bool is_final_schedule_step =
+        (i + 1 >= alpha_values.size() && !stress_relax_strain_step) ||
+        (has_custom_geom && i == 0 && restart_chk == nullptr && macro_geom.microstructure.relax_only);
     const bool is_initial_loaded_snapshot = is_first_loading_step && (std::abs(alpha) > 1e-12);
     if (!compact_output && (stress_drop_detected || i == 0 || is_initial_loaded_snapshot)) {
       int eq_file_id = caller_id + file_counter;
@@ -2621,7 +2627,8 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
       }
 
       bool is_periodic_vtk = (!compact_output && save_vtk_every > 0 && (i + 1) % save_vtk_every == 0);
-      if (is_periodic_vtk) {
+      bool is_final_vtk = (!compact_output && is_final_schedule_step && i > 0);
+      if (is_periodic_vtk || is_final_vtk) {
         int periodic_file_id = caller_id + file_counter;
         file_counter++;
 
@@ -2645,7 +2652,8 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
             periodic_file_id, true, coordination_post, alpha);
         ConfigurationSaver::logDislocationData(alpha, num_dislocations_post);
 
-        std::cout << "  💾 [VTK Snapshot] Step " << (i + 1)
+        std::cout << (is_periodic_vtk ? "  💾 [VTK Snapshot] Step " : "  💾 [Final VTK Snapshot] Step ")
+                  << (i + 1)
                   << " (alpha = " << std::fixed << std::setprecision(6) << alpha
                   << ") -> VTK #" << std::setw(5) << std::setfill('0') << periodic_file_id
                   << std::setfill(' ') << " (dislocations: " << num_dislocations_post << ")"
@@ -2680,9 +2688,6 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
     }
 
     // ==================== STABILITY MONITOR (optional) ====================
-    const bool is_final_schedule_step =
-        (i + 1 >= alpha_values.size() && !stress_relax_strain_step) ||
-        (has_custom_geom && i == 0 && restart_chk == nullptr && macro_geom.microstructure.relax_only);
     stability_monitor.end_of_step(static_cast<int>(i), alpha_log, post_stress, postOptUserData,
                                   stress_drop_detected, pre_elements,
                                   pre_active_elements, caller_id + file_counter - 1,
