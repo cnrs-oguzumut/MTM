@@ -8,6 +8,12 @@ import simd
 struct VTKSnapshotViewer: View {
     let runDirectory: String
     let isRunning: Bool
+    var requestedURL: URL? = nil
+    var requestedJumpToken: Int = 0
+    var requestedAutoPlay: Bool = false
+    var externalPlayToggleToken: Int = 0
+    var onFrameStateChange: ((URL?, Double?, Bool) -> Void)? = nil
+    var onReachEndWhilePlaying: ((Bool) -> Bool)? = nil
     
     @StateObject private var model = SnapshotViewerModel()
     @State private var showEdges = false
@@ -21,10 +27,13 @@ struct VTKSnapshotViewer: View {
     @State private var marqueeRect: CGRect? = nil
     @State private var hoverInfo: HoverProbe? = nil
     @State private var playing = false
+    @State private var playbackSpeed: Double = 1.0
+    @State private var loopPlayback = false
+    @State private var lastPlayStepDate: Date = .distantPast
     @State private var followLive = true
     @State private var paraViewMissing = false
     
-    private let playTimer = Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()
+    private let playTimer = Timer.publish(every: 0.075, on: .main, in: .common).autoconnect()
     private let liveTimer = Timer.publish(every: 2.0, on: .main, in: .common).autoconnect()
     
     private var nodeCount: Int { model.frame?.dataset.nodeCount ?? 0 }
@@ -55,13 +64,51 @@ struct VTKSnapshotViewer: View {
             Divider()
             timeline
         }
-        .onAppear { model.setRunDirectory(runDirectory) }
-        .onChange(of: runDirectory) { _, newDir in model.setRunDirectory(newDir) }
+        .onAppear {
+            model.setRunDirectory(runDirectory, preferringURL: requestedURL)
+            if requestedAutoPlay {
+                followLive = false
+                lastPlayStepDate = Date()
+                playing = true
+            }
+            emitFrameState()
+        }
+        .onChange(of: runDirectory) { _, newDir in
+            model.setRunDirectory(newDir, preferringURL: requestedURL)
+            if requestedAutoPlay {
+                followLive = false
+                lastPlayStepDate = Date()
+                playing = true
+            }
+            emitFrameState()
+        }
+        .onChange(of: requestedJumpToken) { _, _ in
+            guard let url = requestedURL else { return }
+            followLive = false
+            playing = requestedAutoPlay
+            if requestedAutoPlay { lastPlayStepDate = Date() }
+            model.setRunDirectory(runDirectory, preferringURL: url)
+            emitFrameState()
+        }
+        .onChange(of: externalPlayToggleToken) { _, _ in
+            guard !model.files.isEmpty else { return }
+            if !playing && model.index >= model.files.count - 1 {
+                model.jump(to: 0)
+            }
+            followLive = false
+            lastPlayStepDate = .distantPast
+            playing.toggle()
+            emitFrameState()
+        }
         .onChange(of: model.frame?.url) { _, _ in
             hoverInfo = nil
             // Large crystal: hide nodes unless the user already approved this size
             if LargeMeshPolicy.isLarge(nodeCount) && approvedNodeCount != nodeCount { showNodes = false }
+            emitFrameState()
         }
+        .onChange(of: model.index) { _, _ in emitFrameState() }
+        .onChange(of: model.source) { _, _ in emitFrameState() }
+        .onChange(of: playing) { _, _ in emitFrameState() }
         .onChange(of: triangleCount) { _, n in showEdges = n > 0 && n <= 8_000 }
         .onChange(of: showNodes) { _, on in if on { approvedNodeCount = nodeCount } }
         .onChange(of: model.fieldID) { _, _ in
@@ -79,8 +126,23 @@ struct VTKSnapshotViewer: View {
             .onChange(of: model.arrowMinFraction) { _, _ in model.recomputeQuiver() }
             .onChange(of: model.arrowStyle) { _, _ in model.applyArrowStyle() }
             .onReceive(playTimer) { _ in
-                guard playing else { return }
-                if model.index >= model.files.count - 1 { playing = false } else { model.step(1) }
+                guard playing, !model.isLoading else { return }
+                let now = Date()
+                let interval = 0.35 / max(0.25, playbackSpeed)
+                guard now.timeIntervalSince(lastPlayStepDate) >= interval else { return }
+                lastPlayStepDate = now
+                if model.index >= model.files.count - 1 {
+                    if let advance = onReachEndWhilePlaying, advance(loopPlayback) {
+                        return
+                    }
+                    if loopPlayback && model.files.count > 1 {
+                        model.jump(to: 0)
+                    } else {
+                        playing = false
+                    }
+                } else {
+                    model.step(1)
+                }
             }
             .onReceive(liveTimer) { _ in
                 guard followLive, isRunning, model.source != .custom, !playing else { return }
@@ -98,9 +160,11 @@ struct VTKSnapshotViewer: View {
     // MARK: Top bar: source, file, open / ParaView
     
     private var visibleSources: [SnapshotSource] {
-        var list: [SnapshotSource] = [.configurations, .eigenModes, .defects]
-        if (model.sourceCounts[.preAvalanche] ?? 0) > 0 || model.source == .preAvalanche {
-            list.insert(.preAvalanche, at: 1)
+        var list: [SnapshotSource] = [.configurations]
+        for s in [SnapshotSource.preAvalanche, .defects, .eigenModes] {
+            if (model.sourceCounts[s] ?? 0) > 0 || model.source == s {
+                list.append(s)
+            }
         }
         if model.source == .custom {
             list.append(.custom)
@@ -120,6 +184,7 @@ struct VTKSnapshotViewer: View {
                         HStack(spacing: 4) {
                             Text(s.rawValue)
                                 .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
+                                .lineLimit(1)
                             if s != .custom && count > 0 {
                                 Text("\(count)")
                                     .font(.system(size: 9.5, weight: .bold, design: .monospaced))
@@ -147,52 +212,68 @@ struct VTKSnapshotViewer: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .fixedSize()
+                    .help(s.tooltip)
                 }
             }
             .padding(2)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(BlueHour.tabTrack))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(BlueHour.steel.opacity(0.45), lineWidth: 1))
-            
-            if let url = model.currentURL {
-                Text(url.lastPathComponent)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundColor(BlueHour.ice)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+            .fixedSize()
+            .layoutPriority(2)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if let url = model.currentURL {
+                        Text(url.lastPathComponent)
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundColor(BlueHour.ice)
+                            .lineLimit(1)
+                    }
+                    if let a = model.frame?.dataset.loadParameter {
+                        Text(String(format: "α = %.5g", a))
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(BlueHour.mist)
+                            .lineLimit(1)
+                    }
+                    if let lambdas = model.frame?.dataset.modeEigenvalues, !lambdas.isEmpty {
+                        let summary = lambdas.prefix(3).enumerated()
+                            .map { idx, val in String(format: "λ%d=%.3e", idx + 1, val) }
+                            .joined(separator: " · ")
+                        Text(summary)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(lambdas[0] <= 0 ? .red : Color(red: 0.35, green: 0.90, blue: 0.78))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.teal.opacity(0.16)))
+                            .lineLimit(1)
+                    }
+                    if model.frame != nil {
+                        Text("\(LargeMeshPolicy.formatted(nodeCount)) nodes · \(LargeMeshPolicy.formatted(triangleCount)) triangles")
+                            .font(.system(size: 10))
+                            .foregroundColor(BlueHour.mist)
+                            .lineLimit(1)
+                    }
+                    if model.isLoading {
+                        ProgressView().scaleEffect(0.5).frame(width: 14, height: 14)
+                    }
+                }
             }
-            if let a = model.frame?.dataset.loadParameter {
-                Text(String(format: "α = %.5g", a))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(BlueHour.mist)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .layoutPriority(0)
+
+            HStack(spacing: 6) {
+                Button(action: openFile) { Label("Open…", systemImage: "folder") }
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Open any .vtk file")
+                Button(action: openInParaView) { Label("ParaView", systemImage: "arrow.up.forward.app") }
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Open current snapshot (or run VTK folder) in ParaView")
             }
-            if let lambdas = model.frame?.dataset.modeEigenvalues, !lambdas.isEmpty {
-                let summary = lambdas.prefix(3).enumerated()
-                    .map { idx, val in String(format: "λ%d=%.3e", idx + 1, val) }
-                    .joined(separator: " · ")
-                Text(summary)
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundColor(lambdas[0] <= 0 ? .red : Color(red: 0.35, green: 0.90, blue: 0.78))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.teal.opacity(0.16)))
-                    .lineLimit(1)
-            }
-            if model.frame != nil {
-                Text("\(LargeMeshPolicy.formatted(nodeCount)) nodes · \(LargeMeshPolicy.formatted(triangleCount)) triangles")
-                    .font(.system(size: 10))
-                    .foregroundColor(BlueHour.mist)
-                    .lineLimit(1)
-            }
-            if model.isLoading {
-                ProgressView().scaleEffect(0.5).frame(width: 14, height: 14)
-            }
-            Spacer()
-            Button(action: openFile) { Label("Open…", systemImage: "folder") }
-                .controlSize(.small)
-                .help("Open any .vtk file")
-            Button(action: openInParaView) { Label("ParaView", systemImage: "arrow.up.forward.app") }
-                .controlSize(.small)
-                .help("Open current snapshot (or run VTK folder) in ParaView")
+            .fixedSize()
+            .layoutPriority(2)
         }
         .padding(.horizontal, 12)
         .frame(height: 36)
@@ -707,39 +788,108 @@ struct VTKSnapshotViewer: View {
     
     private var timeline: some View {
         HStack(spacing: 8) {
-            Button(action: { playing = false; model.jump(to: 0) }) { Image(systemName: "backward.end.fill") }
-            Button(action: { playing = false; model.step(-1) }) { Image(systemName: "chevron.left") }
-            Button(action: {
-                if model.index >= model.files.count - 1 { model.jump(to: 0) }
-                playing.toggle()
-            }) { Image(systemName: playing ? "pause.fill" : "play.fill") }
-            Button(action: { playing = false; model.step(1) }) { Image(systemName: "chevron.right") }
-            Button(action: { playing = false; model.jump(to: model.files.count - 1) }) { Image(systemName: "forward.end.fill") }
-            
+            HStack(spacing: 4) {
+                Button(action: { playing = false; model.jump(to: 0) }) { Image(systemName: "backward.end.fill") }
+                    .buttonStyle(.borderless)
+                    .help("First snapshot")
+                Button(action: { playing = false; model.step(-1) }) { Image(systemName: "chevron.left") }
+                    .buttonStyle(.borderless)
+                    .help("Previous snapshot")
+                Button(action: {
+                    if !playing && model.index >= model.files.count - 1 { model.jump(to: 0) }
+                    followLive = false
+                    lastPlayStepDate = .distantPast
+                    playing.toggle()
+                }) {
+                    Label(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .modifier(PlayButtonProminenceModifier(isPlaying: playing))
+                .fixedSize()
+                .help(playing ? "Pause playback" : "Play saved configurations")
+                Button(action: { playing = false; model.step(1) }) { Image(systemName: "chevron.right") }
+                    .buttonStyle(.borderless)
+                    .help("Next snapshot")
+                Button(action: { playing = false; model.jump(to: model.files.count - 1) }) { Image(systemName: "forward.end.fill") }
+                    .buttonStyle(.borderless)
+                    .help("Last snapshot")
+            }
+            .fixedSize()
+
             if model.files.count > 1 {
                 Slider(value: Binding(
                     get: { Double(model.index) },
-                    set: { playing = false; model.jump(to: Int($0.rounded())) }
+                    set: { playing = false; followLive = false; model.jump(to: Int($0.rounded())) }
                 ), in: 0...Double(model.files.count - 1), step: 1)
             } else {
                 Spacer()
             }
+
             Text(model.files.isEmpty ? "–" : "\(model.index + 1) / \(model.files.count)")
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundColor(BlueHour.mist)
-                .frame(minWidth: 60)
+                .frame(minWidth: 54)
+                .fixedSize()
+
+            Menu {
+                ForEach([0.5, 1.0, 2.0, 4.0], id: \.self) { spd in
+                    Button {
+                        playbackSpeed = spd
+                    } label: {
+                        if abs(playbackSpeed - spd) < 1e-6 {
+                            Label(speedLabel(spd), systemImage: "checkmark")
+                        } else {
+                            Text(speedLabel(spd))
+                        }
+                    }
+                }
+            } label: {
+                Text(speedLabel(playbackSpeed))
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            }
+            .menuStyle(.borderedButton)
+            .controlSize(.small)
+            .frame(width: 58)
+            .fixedSize()
+            .help("Playback speed")
+
+            Button {
+                loopPlayback.toggle()
+            } label: {
+                Image(systemName: "repeat")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(loopPlayback ? .white : BlueHour.mist)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(loopPlayback ? AppTheme.accent : BlueHour.tabTrack)
+                    )
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help(loopPlayback ? "Loop playback: On" : "Loop playback: Off")
+
             Toggle("Follow live run", isOn: $followLive)
                 .toggleStyle(.checkbox)
                 .controlSize(.small)
+                .fixedSize()
                 .disabled(model.source == .custom)
                 .help("While a simulation runs, jump to each new snapshot as it is written")
         }
-        .buttonStyle(.borderless)
         .controlSize(.small)
         .disabled(model.files.isEmpty)
         .padding(.horizontal, 12)
-        .frame(height: 34)
+        .frame(height: 36)
         .background(BlueHour.controlSurface)
+    }
+
+    private func speedLabel(_ spd: Double) -> String {
+        spd == floor(spd) ? String(format: "%.0f×", spd) : String(format: "%.1f×", spd)
+    }
+
+    private func emitFrameState() {
+        onFrameStateChange?(model.currentURL, model.frame?.dataset.loadParameter, playing)
     }
     
     // MARK: Actions
@@ -793,6 +943,21 @@ struct VTKSnapshotViewer: View {
             NSWorkspace.shared.open([vtk], withApplicationAt: app, configuration: openConfig)
         } else {
             NSWorkspace.shared.openApplication(at: app, configuration: openConfig)
+        }
+    }
+}
+
+private struct PlayButtonProminenceModifier: ViewModifier {
+    let isPlaying: Bool
+    func body(content: Content) -> some View {
+        if isPlaying {
+            content
+                .buttonStyle(.borderedProminent)
+                .tint(AppTheme.accent)
+        } else {
+            content
+                .buttonStyle(.bordered)
+                .tint(AppTheme.accent)
         }
     }
 }

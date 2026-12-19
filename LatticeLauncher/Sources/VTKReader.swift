@@ -142,6 +142,168 @@ public enum VTKReader {
             return try parser.parse()
         }
     }
+
+    /// Zero-copy header scan that extracts `FIELD FieldData` → `LoadParameter` (α)
+    /// without parsing `CELL_DATA` / `POINT_DATA` arrays.
+    public static func readLoadParameter(url: URL) -> Double? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else {
+            return nil
+        }
+        return data.withUnsafeBytes { raw -> Double? in
+            var scanner = HeaderScanner(raw: raw)
+            return scanner.readLoadParameter()
+        }
+    }
+}
+
+private struct HeaderScanner {
+    let base: UnsafeRawPointer
+    let count: Int
+    var pos: Int = 0
+    var binary = false
+
+    init(raw: UnsafeRawBufferPointer) {
+        base = raw.baseAddress!
+        count = raw.count
+    }
+
+    @inline(__always) func byte(_ i: Int) -> UInt8 { base.load(fromByteOffset: i, as: UInt8.self) }
+    @inline(__always) static func isSpace(_ b: UInt8) -> Bool { b == 32 || b == 10 || b == 13 || b == 9 }
+
+    mutating func readLine() -> String? {
+        guard pos < count else { return nil }
+        let start = pos
+        while pos < count && byte(pos) != 10 { pos += 1 }
+        var end = pos
+        if pos < count { pos += 1 }
+        if end > start && byte(end - 1) == 13 { end -= 1 }
+        let buf = UnsafeRawBufferPointer(start: base + start, count: end - start)
+        return String(decoding: buf, as: UTF8.self)
+    }
+
+    mutating func nextTokens() -> [String]? {
+        while let line = readLine() {
+            let toks = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            if !toks.isEmpty { return toks }
+        }
+        return nil
+    }
+
+    mutating func nextToken() -> String? {
+        while pos < count && HeaderScanner.isSpace(byte(pos)) { pos += 1 }
+        guard pos < count else { return nil }
+        let start = pos
+        while pos < count && !HeaderScanner.isSpace(byte(pos)) { pos += 1 }
+        let buf = UnsafeRawBufferPointer(start: base + start, count: pos - start)
+        return String(decoding: buf, as: UTF8.self)
+    }
+
+    mutating func skipASCIITokens(_ n: Int) -> Bool {
+        guard n >= 0 else { return false }
+        var remaining = n
+        while remaining > 0 {
+            while pos < count && HeaderScanner.isSpace(byte(pos)) { pos += 1 }
+            guard pos < count else { return false }
+            while pos < count && !HeaderScanner.isSpace(byte(pos)) { pos += 1 }
+            remaining -= 1
+        }
+        return true
+    }
+
+    mutating func skipBytes(_ n: Int, stride: Int) -> Bool {
+        guard n >= 0, stride > 0 else { return false }
+        let (bytes, overflow) = n.multipliedReportingOverflow(by: stride)
+        guard !overflow, bytes <= count - pos else { return false }
+        pos += bytes
+        return true
+    }
+
+    mutating func readFirstScalar(type: String) -> Double? {
+        if binary {
+            let t = type.lowercased()
+            let p = base + pos
+            switch t {
+            case "double":
+                guard 8 <= count - pos else { return nil }
+                return Double(bitPattern: UInt64(bigEndian: p.loadUnaligned(as: UInt64.self)))
+            case "float":
+                guard 4 <= count - pos else { return nil }
+                return Double(Float(bitPattern: UInt32(bigEndian: p.loadUnaligned(as: UInt32.self))))
+            case "int", "vtkidtype":
+                guard 4 <= count - pos else { return nil }
+                return Double(Int32(bigEndian: p.loadUnaligned(as: Int32.self)))
+            case "unsigned_int":
+                guard 4 <= count - pos else { return nil }
+                return Double(UInt32(bigEndian: p.loadUnaligned(as: UInt32.self)))
+            default:
+                guard 4 <= count - pos else { return nil }
+                return Double(Float(bitPattern: UInt32(bigEndian: p.loadUnaligned(as: UInt32.self))))
+            }
+        } else {
+            guard let tok = nextToken() else { return nil }
+            return Double(tok)
+        }
+    }
+
+    mutating func readLoadParameter() -> Double? {
+        guard let header = readLine(), header.lowercased().hasPrefix("# vtk") else { return nil }
+        _ = readLine() // title
+        guard let fmtLine = readLine() else { return nil }
+        binary = fmtLine.trimmingCharacters(in: .whitespaces).uppercased() == "BINARY"
+
+        while let toks = nextTokens() {
+            let key = toks[0].uppercased()
+            switch key {
+            case "DATASET":
+                continue
+            case "POINTS":
+                guard toks.count >= 3, let n = Int(toks[1]), n >= 0 else { return nil }
+                let (nVals, overflow) = n.multipliedReportingOverflow(by: 3)
+                guard !overflow else { return nil }
+                if binary {
+                    if !skipBytes(nVals, stride: Parser.byteSize(toks[2])) { return nil }
+                } else {
+                    if !skipASCIITokens(nVals) { return nil }
+                }
+            case "CELLS":
+                guard toks.count >= 3, let totalInts = Int(toks[2]), totalInts >= 0 else { return nil }
+                if binary {
+                    if !skipBytes(totalInts, stride: 4) { return nil }
+                } else {
+                    if !skipASCIITokens(totalInts) { return nil }
+                }
+            case "CELL_TYPES":
+                guard toks.count >= 2, let n = Int(toks[1]), n >= 0 else { return nil }
+                if binary {
+                    if !skipBytes(n, stride: 4) { return nil }
+                } else {
+                    if !skipASCIITokens(n) { return nil }
+                }
+            case "FIELD":
+                guard toks.count >= 3, let nArrays = Int(toks[2]), nArrays >= 0 else { return nil }
+                for _ in 0..<nArrays {
+                    guard let a = nextTokens(), a.count >= 4,
+                          let nComp = Int(a[1]), let nTup = Int(a[2]),
+                          nComp >= 0, nTup >= 0 else { return nil }
+                    let (total, overflow) = nComp.multipliedReportingOverflow(by: nTup)
+                    guard !overflow else { return nil }
+                    if a[0] == "LoadParameter" && total >= 1 {
+                        return readFirstScalar(type: a[3])
+                    }
+                    if binary {
+                        if !skipBytes(total, stride: Parser.byteSize(a[3])) { return nil }
+                    } else {
+                        if !skipASCIITokens(total) { return nil }
+                    }
+                }
+            case "CELL_DATA", "POINT_DATA":
+                return nil
+            default:
+                continue
+            }
+        }
+        return nil
+    }
 }
 
 private struct Parser {

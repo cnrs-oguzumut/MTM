@@ -5,13 +5,28 @@ import simd
 // MARK: - Sources
 
 enum SnapshotSource: String, CaseIterable, Identifiable {
-    case configurations = "Snapshots"
-    case preAvalanche = "Pre-avalanche"
-    case defects = "Defects"
-    case eigenModes = "Soft modes"
-    case custom = "Opened file"
+    case configurations = "Deformed Mesh"
+    case preAvalanche = "Pre-Avalanche"
+    case defects = "Defects (Ref)"
+    case eigenModes = "Soft Modes"
+    case custom = "Opened File"
     
     var id: String { rawValue }
+    
+    var tooltip: String {
+        switch self {
+        case .configurations:
+            return "Deformed crystal snapshots with stress, energy, plastic slip & Burgers vectors (vtk_output/configuration_*.vtk)"
+        case .preAvalanche:
+            return "Configurations captured immediately before each plastic avalanche (vtk_output/pre_avalanche_*.vtk)"
+        case .defects:
+            return "Dislocation & coordination defects in the reference lattice (vtk_defects/)"
+        case .eigenModes:
+            return "Tangent stiffness eigenmodes u(x) (eigen_modes/)"
+        case .custom:
+            return "External VTK file opened manually"
+        }
+    }
     
     var folder: String? {
         switch self {
@@ -259,11 +274,16 @@ final class SnapshotViewerModel: ObservableObject {
     
     // MARK: Files
     
-    func setRunDirectory(_ dir: String) {
-        guard dir != runDirectory else { return }
+    func setRunDirectory(_ dir: String, preferringURL targetURL: URL? = nil) {
+        if dir == runDirectory {
+            if let url = targetURL {
+                jump(toURL: url)
+            }
+            return
+        }
         runDirectory = dir
         cache.removeAll(); cacheOrder.removeAll()
-        if source != .custom { rescan(jumpToLatest: true) }
+        if source != .custom { rescan(jumpToLatest: targetURL == nil, preferringURL: targetURL) }
     }
     
     func selectSource(_ s: SnapshotSource) {
@@ -306,7 +326,7 @@ final class SnapshotViewerModel: ObservableObject {
 
     /// Re-lists the folder for the current source. Returns true when the file list changed.
     @discardableResult
-    func rescan(jumpToLatest: Bool = false) -> Bool {
+    func rescan(jumpToLatest: Bool = false, preferringURL targetURL: URL? = nil) -> Bool {
         refreshSourceCounts()
         guard source != .custom, let folder = source.folder, !runDirectory.isEmpty else {
             if source != .custom { files = []; frame = nil; quiver = nil }
@@ -318,7 +338,9 @@ final class SnapshotViewerModel: ObservableObject {
         let changed = newFiles != files
         let previous = currentURL
         files = newFiles
-        if jumpToLatest {
+        if let target = targetURL, let i = files.firstIndex(of: target) {
+            index = i
+        } else if jumpToLatest {
             index = max(0, files.count - 1)
         } else if let prev = previous, let i = files.firstIndex(of: prev) {
             index = i
@@ -327,10 +349,22 @@ final class SnapshotViewerModel: ObservableObject {
         }
         if files.isEmpty {
             frame = nil; values = nil; quiver = nil; stats = nil; errorMessage = nil
-        } else if changed || jumpToLatest || frame?.url != currentURL {
+        } else if changed || jumpToLatest || targetURL != nil || frame?.url != currentURL {
             loadCurrent()
         }
         return changed
+    }
+    
+    func jump(toURL url: URL) {
+        if source != .configurations {
+            source = .configurations
+            showArrows = false
+            rescan(jumpToLatest: false, preferringURL: url)
+        } else if let i = files.firstIndex(of: url) {
+            jump(to: i)
+        } else {
+            rescan(jumpToLatest: false, preferringURL: url)
+        }
     }
     
     func step(_ delta: Int) {

@@ -113,6 +113,8 @@ public struct CrossStageVTKFrame: Identifiable, Equatable {
     public let stageName: String
     public let fileURL: URL
     public let filename: String
+    public let loadParameter: Double?
+    public let matchedPointIndex: Int?
 }
 
 // MARK: - Lightweight Shared CSV Reader (reusable by BatchSweepRunner)
@@ -268,6 +270,7 @@ public final class WorkflowRunner: ObservableObject {
     private let maxLogsPerStage = 4_000
     private var pendingLogs: [(UUID, LogMessage)] = []
     private var flushScheduled = false
+    private var vtkLoadParamCache: [String: Double] = [:]
 
     public init() {}
 
@@ -315,6 +318,7 @@ public final class WorkflowRunner: ObservableObject {
         stageBoundaries.removeAll()
         crossStageVTKFrames.removeAll()
         stageLogs.removeAll()
+        vtkLoadParamCache.removeAll()
         executePipeline(scheme: scheme, runRootURL: URL(fileURLWithPath: runDir, isDirectory: true), startFromStageID: nil)
     }
 
@@ -329,6 +333,7 @@ public final class WorkflowRunner: ObservableObject {
             runDir = "\(rootBase)/\(slug)_resume"
             runRootDirectory = runDir
         }
+        vtkLoadParamCache.removeAll()
         executePipeline(scheme: scheme, runRootURL: URL(fileURLWithPath: runDir, isDirectory: true), startFromStageID: stageID)
     }
 
@@ -617,6 +622,7 @@ public final class WorkflowRunner: ObservableObject {
         for job in jobs {
             let csvPath = job.workingDirectory.appendingPathComponent("energy_stress_log.csv").path
             let rows = EnergyStressCSVParser.parse(fileAt: csvPath)
+            let stageStartGlobalIdx = globalIdx
             if !rows.isEmpty {
                 boundaries.append(StageBoundaryMarker(
                     stageID: job.stageID,
@@ -651,17 +657,63 @@ public final class WorkflowRunner: ObservableObject {
                     globalIdx += 1
                 }
             }
+            let stageEndGlobalIdx = globalIdx
 
             let vtkDir = job.workingDirectory.appendingPathComponent("vtk_output")
             if let names = try? fm.contentsOfDirectory(atPath: vtkDir.path) {
-                let sorted = names.filter { $0.lowercased().hasSuffix(".vtk") }.sorted()
-                for name in sorted {
+                let sorted = names
+                    .filter { $0.hasPrefix("configuration_") && $0.lowercased().hasSuffix(".vtk") }
+                    .sorted()
+                let stagePointIndices = Array(stageStartGlobalIdx..<stageEndGlobalIdx)
+                var cursor = 0
+                for (fIdx, name) in sorted.enumerated() {
+                    let fileURL = vtkDir.appendingPathComponent(name)
+                    let alphaVal: Double?
+                    if let cached = vtkLoadParamCache[fileURL.path] {
+                        alphaVal = cached
+                    } else if let parsed = VTKReader.readLoadParameter(url: fileURL) {
+                        vtkLoadParamCache[fileURL.path] = parsed
+                        alphaVal = parsed
+                    } else {
+                        alphaVal = nil
+                    }
+
+                    var matched: Int? = nil
+                    if !stagePointIndices.isEmpty {
+                        if let a = alphaVal {
+                            var bestK = cursor
+                            var bestDist = abs(points[stagePointIndices[cursor]].alpha - a)
+                            var movedPastDifferent = false
+                            if cursor + 1 < stagePointIndices.count {
+                                for k in (cursor + 1)..<stagePointIndices.count {
+                                    let d = abs(points[stagePointIndices[k]].alpha - a)
+                                    if d < bestDist {
+                                        bestDist = d
+                                        bestK = k
+                                    } else if d > bestDist + 1e-12 && bestDist <= 1e-4 && movedPastDifferent {
+                                        break
+                                    }
+                                    if d > 1e-4 {
+                                        movedPastDifferent = true
+                                    }
+                                }
+                            }
+                            cursor = bestK
+                            matched = stagePointIndices[bestK]
+                        } else {
+                            let idx = fIdx * (stagePointIndices.count - 1) / max(1, sorted.count - 1)
+                            matched = stagePointIndices[min(stagePointIndices.count - 1, max(0, idx))]
+                        }
+                    }
+
                     frames.append(CrossStageVTKFrame(
                         stageID: job.stageID,
                         stageIndex: job.stageIndex,
                         stageName: job.stageName,
-                        fileURL: vtkDir.appendingPathComponent(name),
-                        filename: name
+                        fileURL: fileURL,
+                        filename: name,
+                        loadParameter: alphaVal,
+                        matchedPointIndex: matched
                     ))
                 }
             }
