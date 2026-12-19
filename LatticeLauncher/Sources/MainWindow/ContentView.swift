@@ -2,14 +2,16 @@ import SwiftUI
 import AppKit
 
 enum AppNavigationTab: String, CaseIterable, Identifiable {
-    case simulation = "Lattice Simulation"
-    case acousticStudy = "Parametric Acoustic Study"
-    case stiffnessStudy = "Stiffness Spectrum K(α)"
+    case workflow = "Workflow"
+    case batchSweep = "Batch Sweep"
+    case acousticStudy = "Acoustic Study"
+    case stiffnessStudy = "Stiffness Study"
     
     var id: String { rawValue }
     var icon: String {
         switch self {
-        case .simulation: return "square.grid.3x3.fill"
+        case .workflow: return "flowchart"
+        case .batchSweep: return "square.grid.3x3.topright.filled"
         case .acousticStudy: return "waveform.path.ecg"
         case .stiffnessStudy: return "point.3.filled.connected.trianglepath.dotted"
         }
@@ -97,7 +99,10 @@ struct ContentView: View {
     @ObservedObject var config: SimulationConfig
     @EnvironmentObject var runner: ProcessRunner
     @StateObject private var previewManager = StiffnessStudyManager()
-    @State private var appTab: AppNavigationTab = .simulation
+    @StateObject private var workflowRunner = WorkflowRunner()
+    @State private var workflowScheme: WorkflowScheme = SchemeTemplates.pbcSimpleShear()
+    @State private var appTab: AppNavigationTab = .workflow
+    @AppStorage("appAppearance") private var appAppearanceRaw: String = AppAppearancePreference.system.rawValue
     @State private var filterText: String = ""
     @State private var autoScroll: Bool = true
     
@@ -138,7 +143,7 @@ struct ContentView: View {
     }
     
     private func navigate(to tab: MainDisplayTab) {
-        appTab = .simulation
+        appTab = .workflow
         switch tab {
         case .geometryStudio:
             specimenSub = .blueprint
@@ -152,7 +157,7 @@ struct ContentView: View {
     }
     
     private func applyPreset(_ preset: SampleExperimentPreset, runNow: Bool = false) {
-        appTab = .simulation
+        appTab = .workflow
         let openStudio = preset.apply(to: config)
         inspectorStep = .crystal
         navigate(to: openStudio ? .geometryStudio : .curve)
@@ -218,89 +223,48 @@ struct ContentView: View {
     
     private var globalTopHeaderBar: some View {
         HStack(spacing: 12) {
-            // Left: module selector styled as a clear interactive pill menu
-            Menu {
-                ForEach(AppNavigationTab.allCases) { tab in
-                    Button(action: { appTab = tab }) {
-                        Label(tab.rawValue, systemImage: tab.icon)
-                    }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: appTab.icon)
-                        .font(.system(size: 11.5, weight: .bold))
-                        .foregroundColor(BlueHour.activeTabBorder)
-                    Text(appTab.rawValue)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(BlueHour.ice)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundColor(BlueHour.mist)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(BlueHour.controlSurface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(BlueHour.steel.opacity(0.55), lineWidth: 1)
-                )
+            // Left: clean workspace title badge
+            HStack(spacing: 6) {
+                Image(systemName: "atom")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(AppTheme.accent)
+                Text("Lattice Launcher")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(AppTheme.textPrimary)
             }
-            .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("Switch active module: Lattice Simulation, Parametric Acoustic Study, or Stiffness Spectrum K(α)")
             
             Spacer(minLength: 8)
             
-            // Center: high-contrast primary workspace switcher
-            if appTab == .simulation {
-                BlueHourSegmentedPicker(
-                    selection: $workspace,
-                    items: WorkspaceMode.allCases.map { mode in
-                        let hasResultsDot: Color? = {
-                            guard mode == .results else { return nil }
-                            if runner.status.isRunning { return .green }
-                            if !runner.curvePoints.isEmpty || !runner.gbEnergyPoints.isEmpty {
-                                return BlueHour.activeTabBorder
-                            }
-                            return nil
-                        }()
-                        return BlueHourTabItem(
-                            mode,
-                            title: mode.rawValue,
-                            icon: mode.icon,
-                            liveDotColor: hasResultsDot,
-                            helpText: "Switch viewport to \(mode.rawValue)"
-                        )
-                    },
-                    scale: .prominent
-                )
+            // Center: 4 native macOS top-level workspaces
+            Picker("Workspace", selection: $appTab) {
+                ForEach(AppNavigationTab.allCases) { tab in
+                    Label(tab.rawValue, systemImage: tab.icon).tag(tab)
+                }
             }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 520)
             
             Spacer(minLength: 8)
             
-            // Right: examples & help
+            // Right: Appearance switcher + Tour + Help
             Menu {
-                Section("1-Click Sample Experiments") {
-                    ForEach(SampleExperimentPreset.allCases) { preset in
-                        Button(action: { applyPreset(preset) }) {
-                            Label(preset.title, systemImage: preset.icon)
-                        }
+                ForEach(AppAppearancePreference.allCases) { pref in
+                    Button {
+                        appAppearanceRaw = pref.rawValue
+                        AppAppearancePreference.apply(pref)
+                    } label: {
+                        Label(pref.title, systemImage: (AppAppearancePreference(rawValue: appAppearanceRaw) ?? .system) == pref ? "checkmark" : pref.icon)
                     }
                 }
-                Divider()
-                Button(action: { showWelcomeSheet = true }) {
-                    Label("Browse Visual Experiment Gallery…", systemImage: "sparkles.rectangle.stack")
-                }
             } label: {
-                Label("Examples", systemImage: "flask")
-                    .font(.system(size: 11, weight: .semibold))
+                Image(systemName: (AppAppearancePreference(rawValue: appAppearanceRaw) ?? .system).icon)
+                    .font(.system(size: 12, weight: .medium))
             }
             .menuStyle(.borderedButton)
             .controlSize(.small)
-            .fixedSize()
+            .frame(width: 34)
+            .help("Appearance: System / Light / Dark")
             
             Button(action: { showWelcomeSheet = true }) {
                 Label("Tour", systemImage: "sparkles")
@@ -318,7 +282,7 @@ struct ContentView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(BlueHour.windowBackground)
+        .background(AppTheme.windowBackground)
     }
     
     // MARK: Viewport Panes
@@ -497,39 +461,32 @@ struct ContentView: View {
             globalTopHeaderBar
             Divider()
             
-            if appTab == .simulation {
-                HSplitView {
-                    SidebarControlsView(
-                        config: config,
-                        previewManager: previewManager,
-                        displayTab: displayTabBinding,
-                        inspectorStep: $inspectorStep,
-                        uiComplexityMode: uiComplexityMode,
-                        onOpenWelcomeGallery: { showWelcomeSheet = true },
-                        onOpenDocs: { topic in
-                            selectedDocTopic = topic
-                            showDocsSheet = true
-                        }
-                    )
-                    .frame(minWidth: 360, idealWidth: 410, maxWidth: 480)
-                    
-                    VStack(spacing: 0) {
-                        if showConsole {
-                            VSplitView {
-                                viewport.frame(minHeight: 260)
-                                consoleDrawer
-                            }
-                        } else {
-                            viewport
-                        }
-                        Divider()
-                        BottomActionBar(config: config, showConsole: $showConsole, onLaunch: launchRun)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(BlueHour.windowBackground)
+            if appTab == .workflow {
+                WorkflowWorkspaceView(
+                    scheme: $workflowScheme,
+                    workflowRunner: workflowRunner,
+                    legacyConfig: config,
+                    previewManager: previewManager,
+                    showConsole: $showConsole,
+                    onOpenStiffnessTab: { appTab = .stiffnessStudy },
+                    onOpenAcousticTab: { appTab = .acousticStudy },
+                    onOpenDocs: { topic in
+                        selectedDocTopic = topic
+                        showDocsSheet = true
                     }
-                    .frame(minWidth: 580)
+                )
+            } else if appTab == .batchSweep {
+                VStack(spacing: 12) {
+                    Image(systemName: "square.grid.3x3.topright.filled")
+                        .font(.system(size: 40))
+                        .foregroundColor(AppTheme.accent)
+                    Text("Batch Parameter Sweep")
+                        .font(.title2.bold())
+                    Text("Sweep engine & analytics dashboard loading in Phase 4.")
+                        .foregroundColor(AppTheme.textSecondary)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AppTheme.windowBackground)
             } else if appTab == .acousticStudy {
                 AcousticStudyView()
             } else if appTab == .stiffnessStudy {
@@ -591,20 +548,24 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .switchMainDisplayTab)) { note in
             guard let raw = note.object as? String else { return }
-            appTab = .simulation
             switch raw {
-            case "blueprint": workspace = .specimen; specimenSub = .blueprint
-            case "femMesh": workspace = .specimen; specimenSub = .femMesh
-            case "results": workspace = .results; resultsSub = .curves
-            case "split": workspace = .split
+            case "workflow": appTab = .workflow
+            case "batch": appTab = .batchSweep
+            case "acoustic": appTab = .acousticStudy
+            case "stiffness": appTab = .stiffnessStudy
+            case "blueprint": appTab = .workflow; workspace = .specimen; specimenSub = .blueprint
+            case "femMesh": appTab = .workflow; workspace = .specimen; specimenSub = .femMesh
+            case "results": appTab = .workflow; workspace = .results; resultsSub = .curves
+            case "split": appTab = .workflow; workspace = .split
             case "snapshots":
+                appTab = .workflow
                 if workspace == .specimen { workspace = .results }
                 resultsSub = .snapshots
             default: break
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openVTKFile)) { _ in
-            appTab = .simulation
+            appTab = .workflow
             if workspace == .specimen { workspace = .results }
             resultsSub = .snapshots
             // Give the viewer a moment to appear, then ask it to show the open panel
@@ -621,8 +582,9 @@ struct ContentView: View {
                 : UIComplexityMode.guided.rawValue
         }
         .onReceive(NotificationCenter.default.publisher(for: .runSimulationCommand)) { _ in
-            appTab = .simulation
-            launchRun()
+            if appTab != .workflow {
+                appTab = .workflow
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .stopSimulationCommand)) { _ in
             if runner.status.isRunning {

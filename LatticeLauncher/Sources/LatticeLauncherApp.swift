@@ -45,13 +45,11 @@ struct LatticeLauncherApp: App {
                     NotificationCenter.default.post(name: .runSimulationCommand, object: nil)
                 }
                 .keyboardShortcut("r", modifiers: [.command])
-                .disabled(runner.status.isRunning)
                 
                 Button("Stop Simulation") {
                     NotificationCenter.default.post(name: .stopSimulationCommand, object: nil)
                 }
                 .keyboardShortcut(".", modifiers: [.command])
-                .disabled(!runner.status.isRunning)
                 
                 Divider()
                 
@@ -79,23 +77,23 @@ struct LatticeLauncherApp: App {
             // 2. View Menu Shortcuts
             CommandGroup(after: .toolbar) {
                 Divider()
-                Button("Specimen Blueprint") {
-                    NotificationCenter.default.post(name: .switchMainDisplayTab, object: "blueprint")
+                Button("Workflow Workspace") {
+                    NotificationCenter.default.post(name: .switchMainDisplayTab, object: "workflow")
                 }
                 .keyboardShortcut("1", modifiers: [.command])
                 
-                Button("Specimen FEM Mesh") {
-                    NotificationCenter.default.post(name: .switchMainDisplayTab, object: "femMesh")
+                Button("Batch Parameter Sweep") {
+                    NotificationCenter.default.post(name: .switchMainDisplayTab, object: "batch")
                 }
                 .keyboardShortcut("2", modifiers: [.command])
                 
-                Button("Results & Plots") {
-                    NotificationCenter.default.post(name: .switchMainDisplayTab, object: "results")
+                Button("Acoustic Study") {
+                    NotificationCenter.default.post(name: .switchMainDisplayTab, object: "acoustic")
                 }
                 .keyboardShortcut("3", modifiers: [.command])
                 
-                Button("Split View (Specimen + Results)") {
-                    NotificationCenter.default.post(name: .switchMainDisplayTab, object: "split")
+                Button("Stiffness Study") {
+                    NotificationCenter.default.post(name: .switchMainDisplayTab, object: "stiffness")
                 }
                 .keyboardShortcut("4", modifiers: [.command])
                 
