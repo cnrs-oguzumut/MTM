@@ -38,6 +38,13 @@ struct CLIOptions {
   StiffnessEigenSolver eig_solver = StiffnessEigenSolver::Fast;
   StabilityMonitorOptions stability_options;
   std::string restart_checkpoint;
+  std::string init_from_checkpoint;
+  bool reanchor_reference = true;
+  bool reset_plastic_memory = false;
+  bool recarve_geometry = false;
+  bool save_final_checkpoint = true;
+  bool compact_output = false;
+  std::string stiffness_from_checkpoint;
 
   // Output & checkpointing
   int checkpoint_interval = 500;

@@ -272,6 +272,7 @@ bool MacroscopicGeometryConfig::loadFromJSON(const std::string& filepath,
                 r.lock_y = false;
             }
             r.affine_mode = extractString(item_json, "affine_mode", "simple_shear_x");
+            r.normal_ratio = extractDouble(item_json, "normal_ratio", 0.0);
             r.traction_mode = extractString(item_json, "traction_mode", "cartesian");
             r.tx = extractDouble(item_json, "tx", 0.0);
             r.ty = extractDouble(item_json, "ty", 0.0);
@@ -311,6 +312,9 @@ bool MacroscopicGeometryConfig::loadFromJSON(const std::string& filepath,
         out_config.indenter.cushion_offset_a0 = extractDouble(indenter_raw, "cushion_offset_a0", 0.20);
         out_config.indenter.penalty_stiffness = extractDouble(indenter_raw, "penalty_stiffness", 100.0);
         out_config.indenter.wedge_half_angle_deg = extractDouble(indenter_raw, "wedge_half_angle_deg", 70.3);
+        out_config.indenter.use_depth_ramp = extractBool(indenter_raw, "use_depth_ramp", false);
+        out_config.indenter.start_depth_a0 = extractDouble(indenter_raw, "start_depth_a0", 0.0);
+        out_config.indenter.lateral_stroke_a0 = extractDouble(indenter_raw, "lateral_stroke_a0", 0.0);
     }
 
     // Parse microstructure object if present

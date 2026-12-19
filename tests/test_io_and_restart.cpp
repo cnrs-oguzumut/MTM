@@ -28,6 +28,8 @@
 #include "../include/mesh/Remesher.h"
 #include "../include/optimization/LatticeOptimizer.h"
 #include "../include/output/configuration_saver.h"
+#include "../include/experiments/zanzotto_examples.h"
+#include "../include/experiments/stiffness_shear_study.h"
 
 namespace {
 
@@ -290,9 +292,111 @@ void test_binary_vtk_structure_and_burgers_branch_cut() {
               << clean_checked << " clean interior tris) verified." << std::endl;
 }
 
+void test_multistage_handoff_recarve_and_checkpoint_stiffness() {
+    const std::filesystem::path base_tmp =
+        std::filesystem::temp_directory_path() / ("mtm_test_workflow_" + std::to_string(static_cast<long long>(::getpid())));
+    std::error_code ec;
+    std::filesystem::remove_all(base_tmp, ec);
+    const auto s1_dir = base_tmp / "stage1_pbc_shear";
+    const auto s2_dir = base_tmp / "stage2_reverse";
+    const auto s3_dir = base_tmp / "stage3_recarve";
+    const auto s4_dir = base_tmp / "stage4_stiffness";
+    std::filesystem::create_directories(s1_dir);
+    std::filesystem::create_directories(s2_dir);
+    std::filesystem::create_directories(s3_dir);
+    std::filesystem::create_directories(s4_dir);
+
+    set_reference_frame(ReferenceFrame::SquareZ2);
+    energy_functions::set_parameters(-0.25, 5.0);
+
+    // Stage 1: 6x6 square PBC shear 0 -> 0.04, guarantees checkpoints/final.chk
+    {
+        ScopedCwd cwd(s1_dir);
+        ZanzottoLoadingConfig cfg;
+        cfg.nx = 6; cfg.ny = 6;
+        cfg.alpha_min = 0.0; cfg.alpha_max = 0.04; cfg.step_size = 0.02;
+        cfg.seed = 42; cfg.enable_remeshing = false;
+        cfg.checkpoint_interval = 0; cfg.save_final_checkpoint = true;
+        cfg.compact_output = true; cfg.noise_level = 0.0;
+        example_1_conti_zanzotto_loading(cfg);
+    }
+    const auto s1_chk = s1_dir / "checkpoints" / "final.chk";
+    MTM_CHECK(std::filesystem::exists(s1_chk));
+
+    // Stage 2: Chained handoff continuing cumulative alpha 0.04 -> 0.0 (reverse unload)
+    {
+        ScopedCwd cwd(s2_dir);
+        ZanzottoLoadingConfig cfg;
+        cfg.nx = 6; cfg.ny = 6;
+        cfg.alpha_min = 0.04; cfg.alpha_max = 0.0; cfg.step_size = -0.02;
+        cfg.seed = 42; cfg.enable_remeshing = false;
+        cfg.init_checkpoint_path = s1_chk.string();
+        cfg.reanchor_reference = false;
+        cfg.checkpoint_interval = 0; cfg.save_final_checkpoint = true;
+        cfg.compact_output = true; cfg.noise_level = 0.0;
+        example_1_conti_zanzotto_loading(cfg);
+    }
+    const auto s2_chk = s2_dir / "checkpoints" / "final.chk";
+    MTM_CHECK(std::filesystem::exists(s2_chk));
+
+    // Stage 3: Mid-pipeline recarving a circular hole out of Stage 1 state with fixed bottom & shear top
+    const auto geom_path = s3_dir / "recarve_geom.json";
+    {
+        std::ofstream gf(geom_path);
+        gf << R"({"enabled":true,"preset_name":"recarve_hole","outer_shape":"rectangle",)"
+           << R"("cutouts":[{"id":"c1","type":"circle","enabled":true,"cx":0.5,"cy":0.5,"rx":0.18,"ry":0.18}],)"
+           << R"("boundary_rules":[)"
+           << R"({"id":"b1","region":"bottom","kind":"fixed","enabled":true,"thickness_a0":1.2},)"
+           << R"({"id":"b2","region":"top","kind":"affine","affine_mode":"simple_shear_x","enabled":true,"thickness_a0":1.2}],)"
+           << R"("microstructure":{"mode":"single_crystal","pre_relax_gb":false,"relax_only":false}})";
+    }
+    {
+        ScopedCwd cwd(s3_dir);
+        ZanzottoLoadingConfig cfg;
+        cfg.nx = 6; cfg.ny = 6;
+        cfg.alpha_min = 0.0; cfg.alpha_max = 0.02; cfg.step_size = 0.02;
+        cfg.bc = "fixed"; cfg.geometry_json = geom_path.string();
+        cfg.init_checkpoint_path = s1_chk.string();
+        cfg.reanchor_reference = true; cfg.recarve_geometry = true;
+        cfg.enable_remeshing = false; cfg.checkpoint_interval = 0;
+        cfg.save_final_checkpoint = true; cfg.compact_output = true; cfg.noise_level = 0.0;
+        example_1_conti_zanzotto_loading(cfg);
+    }
+    const auto s3_chk = s3_dir / "checkpoints" / "final.chk";
+    MTM_CHECK(std::filesystem::exists(s3_chk));
+    {
+        auto setup = make_reference_setup("square", 3, 1.0, 2.5, square_energy);
+        ConfigurationSaver::CheckpointData c1, c3;
+        MTM_CHECK(ConfigurationSaver::loadCheckpoint(s1_chk.string(), c1, setup.dndx));
+        MTM_CHECK(ConfigurationSaver::loadCheckpoint(s3_chk.string(), c3, setup.dndx));
+        MTM_CHECK(c3.points.size() < c1.points.size());
+        MTM_CHECK(!c3.active_elements.empty());
+    }
+
+    // Stage 4: Tangent stiffness eigenmodes directly from Stage 2 checkpoint
+    {
+        ScopedCwd cwd(s4_dir);
+        StiffnessShearConfig sc;
+        sc.nx = 6; sc.ny = 6; sc.lattice_type = "square"; sc.potential_mode = 3;
+        sc.bc = "periodic"; sc.beta = -0.25; sc.K = 5.0;
+        sc.init_checkpoint_path = s2_chk.string();
+        sc.single_alpha_only = true; sc.single_alpha = 0.0;
+        sc.csv_output = "stiffness_chk.csv"; sc.json_output = "stiffness_chk.json";
+        sc.fullscale_json_output = ""; sc.initial_mesh_json = "";
+        StiffnessShearResults sr = runStiffnessShearStudy(sc);
+        MTM_CHECK(!sr.points.empty());
+        MTM_CHECK(std::isfinite(sr.points[0].lambda_min));
+        MTM_CHECK(std::filesystem::exists(s4_dir / "stiffness_chk.json"));
+    }
+
+    std::filesystem::remove_all(base_tmp, ec);
+    std::cout << "[PASS] Multi-stage checkpoint handoff, recarving, and checkpoint stiffness eigenmodes verified." << std::endl;
+}
+
 } // namespace
 
 void run_io_and_restart_tests() {
     test_checkpoint_roundtrip_and_malformed_rejection();
     test_binary_vtk_structure_and_burgers_branch_cut();
+    test_multistage_handoff_recarve_and_checkpoint_stiffness();
 }

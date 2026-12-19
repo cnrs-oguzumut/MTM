@@ -24,6 +24,7 @@
 #include "../../include/lattice_energy/EnergyFunctions.h"
 #include "../../include/geometry/DomainInfo.h"
 #include "../../include/experiments/common_simulation_helpers.h"
+#include "../../include/output/configuration_saver.h"
 
 namespace {
 
@@ -364,7 +365,26 @@ StiffnessShearResults runStiffnessShearStudy(const StiffnessShearConfig &config)
     int actual_sigma = 1;
     bool is_csl_active = false;
 
-    if (has_custom_geom && macro_geom.microstructure.mode != MicrostructureMode::SingleCrystal) {
+    const bool has_init_chk = !config.init_checkpoint_path.empty();
+    ConfigurationSaver::CheckpointData init_chk;
+    if (has_init_chk) {
+        if (!ConfigurationSaver::loadCheckpoint(config.init_checkpoint_path, init_chk, ref_setup.dndx)) {
+            std::cerr << "  [ERROR] Could not load checkpoint for stiffness study: "
+                      << config.init_checkpoint_path << "\n";
+            return results;
+        }
+        points_ref = init_chk.points;
+        DomainInfo domain_size = compute_domain_size(points_ref);
+        domain_dims = DomainDimensions(domain_size.get_width(), domain_size.get_height());
+        offsets = (config.lattice_type == "square")
+            ? std::array<double, 2>{a_0, a_0}
+            : std::array<double, 2>{a_0 / 2.0, (std::sqrt(3.0) / 2.0) * a_0};
+        if (has_custom_geom && !is_periodic_micro) {
+            macro_geom.setPhysicalBoundsFromPoints(points_ref, a_0);
+        }
+        std::cout << "  [CHECKPOINT] Loaded " << points_ref.size() << " nodes from "
+                  << config.init_checkpoint_path << "\n";
+    } else if (has_custom_geom && macro_geom.microstructure.mode != MicrostructureMode::SingleCrystal) {
         auto [pts, dims] = macro_geom.generateMicrostructureLattice(
             config.lattice_type, config.nx, study_ny, a_0,
             config.use_rotation ? config.rotation_angle : 0.0, config.potential_mode);
@@ -424,7 +444,7 @@ StiffnessShearResults runStiffnessShearStudy(const StiffnessShearConfig &config)
             : std::array<double, 2>{a_0 / 2.0, (std::sqrt(3.0) / 2.0) * a_0};
     }
 
-    if (has_custom_geom && !is_periodic_micro) {
+    if (!has_init_chk && has_custom_geom && !is_periodic_micro) {
         points_ref = macro_geom.carveLatticePoints(points_ref, a_0);
     }
 
@@ -483,14 +503,33 @@ StiffnessShearResults runStiffnessShearStudy(const StiffnessShearConfig &config)
     const Eigen::Matrix<double, 3, 2> &dndx = ref_setup.dndx;
     const Eigen::Matrix<double, 3, 2>* manual_dndx = &dndx;
 
-    auto [elements, active_elements] =
-        mesher.createMesh(points_ref, x0, Eigen::Matrix2d::Identity(), manual_dndx);
-    AdaptiveMesher::setGlobalGeometryFilter(nullptr, nullptr);
-
-    for (auto &elem : elements) {
-        elem.set_dof_mapping(full_mapping);
-        elem.set_reference_mesh(points_ref);
+    std::vector<ElementTriangle2D> elements;
+    std::vector<size_t> active_elements;
+    if (has_init_chk && !init_chk.active_elements.empty()) {
+        for (size_t e : init_chk.active_elements) {
+            if (e >= init_chk.elements.size()) continue;
+            active_elements.push_back(elements.size());
+            elements.push_back(init_chk.elements[e]);
+        }
+        for (auto &elem : elements) {
+            elem.set_shape_derivatives(dndx);
+            elem.setReferenceArea(ref_setup.element_area);
+            elem.set_dof_mapping(full_mapping);
+            elem.set_reference_mesh(points_ref);
+            elem.setExternalDeformation(pbc ? init_chk.F_ext : Eigen::Matrix2d::Identity());
+        }
+    } else {
+        auto [mesh_elems, mesh_active] =
+            mesher.createMesh(points_ref, x0, Eigen::Matrix2d::Identity(), manual_dndx);
+        AdaptiveMesher::setGlobalGeometryFilter(nullptr, nullptr);
+        elements = std::move(mesh_elems);
+        active_elements = std::move(mesh_active);
+        for (auto &elem : elements) {
+            elem.set_dof_mapping(full_mapping);
+            elem.set_reference_mesh(points_ref);
+        }
     }
+    AdaptiveMesher::setGlobalGeometryFilter(nullptr, nullptr);
 
     const int total_elements = static_cast<int>(elements.size());
     results.summary.total_nodes = total_nodes;
@@ -547,13 +586,25 @@ StiffnessShearResults runStiffnessShearStudy(const StiffnessShearConfig &config)
         if (std::abs(alpha) < 1e-12) alpha = 0.0;
 
         Eigen::Matrix2d F_shear;
-        F_shear << 1.0, alpha,
-                   0.0, 1.0;
+        if (has_init_chk) {
+            Eigen::Matrix2d F_inc;
+            F_inc << 1.0, alpha,
+                     0.0, 1.0;
+            F_shear = pbc ? Eigen::Matrix2d(F_inc * init_chk.F_ext) : Eigen::Matrix2d(Eigen::Matrix2d::Identity());
+        } else {
+            F_shear << 1.0, alpha,
+                       0.0, 1.0;
+        }
 
-        // Apply homogeneous affine shear to node positions
+        // Apply homogeneous affine shear to node positions (identity when inspecting a checkpoint at alpha=0)
         std::vector<Point2D> current_points = points_ref;
-        for (size_t i = 0; i < current_points.size(); ++i) {
-            current_points[i].coord = F_shear * points_ref[i].coord;
+        if (!has_init_chk || std::abs(alpha) > 1e-12) {
+            Eigen::Matrix2d F_disp;
+            F_disp << 1.0, alpha,
+                      0.0, 1.0;
+            for (size_t i = 0; i < current_points.size(); ++i) {
+                current_points[i].coord = (has_init_chk ? F_disp : F_shear) * points_ref[i].coord;
+            }
         }
 
         alglib::real_1d_array x_alpha;
@@ -791,8 +842,8 @@ StiffnessShearResults runStiffnessShearStudy(const StiffnessShearConfig &config)
     std::cout << "    Execution time:       " << std::fixed << std::setprecision(3) << results.summary.execution_seconds << " s\n";
     std::cout << "=======================================================\n\n";
 
-    // 5. Output CSV (skip if single-alpha full-scale evaluation)
-    if (!config.single_alpha_only && !config.csv_output.empty()) {
+    // 5. Output CSV (skip only for standalone single-alpha full-scale evaluation)
+    if ((!config.single_alpha_only || has_init_chk) && !config.csv_output.empty()) {
         std::ofstream csv(config.csv_output);
         if (csv.is_open()) {
             csv << "alpha,lambda_min,lambda_2,lambda_3,lambda_4,lambda_5,is_stable,energy,energy_density,continuum_energy\n";
@@ -814,8 +865,8 @@ StiffnessShearResults runStiffnessShearStudy(const StiffnessShearConfig &config)
         }
     }
 
-    // 6. Output JSON (skip if single-alpha full-scale evaluation)
-    if (!config.single_alpha_only && !config.json_output.empty()) {
+    // 6. Output JSON (skip only for standalone single-alpha full-scale evaluation)
+    if ((!config.single_alpha_only || has_init_chk) && !config.json_output.empty()) {
         std::ofstream json(config.json_output);
         if (json.is_open()) {
             json << "{\n";

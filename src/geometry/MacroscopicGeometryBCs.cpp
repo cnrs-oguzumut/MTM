@@ -255,6 +255,56 @@ void MacroscopicGeometryConfig::buildBoundaryDOFs(
                     vel = Eigen::Vector2d(-rel_pivot.y(), rel_pivot.x());
                     rotation_driven = true;
                     rotation_pivot = pivot;
+                } else if (rule.affine_mode == "bending") {
+                    // Pure bending curvature field centered at specimen center:
+                    // u_x = -alpha * kappa_1 * (x - xc)*(y - yc)
+                    // u_y =  alpha * 0.5 * kappa_1 * ((x - xc)^2 + nu*(y - yc)^2)
+                    const double kappa_1 = 2.0 / std::max(Ly, 1.0);
+                    const double nu_eff = (std::abs(rule.normal_ratio) > 1e-12) ? rule.normal_ratio : 0.30;
+                    const double rx = x - center.x();
+                    const double ry = y - center.y();
+                    vel = Eigen::Vector2d(-kappa_1 * rx * ry,
+                                          0.5 * kappa_1 * (rx * rx + nu_eff * ry * ry));
+                } else if (rule.affine_mode == "k_field_mode1" || rule.affine_mode == "k_field_mode2") {
+                    // Asymptotic 2D Williams K-field centered at first active PreCrack or EdgeNotch tip
+                    Eigen::Vector2d tip = center;
+                    for (const auto& c : cutouts) {
+                        if (!c.enabled) continue;
+                        if (c.type == CutoutShapeType::PreCrack) {
+                            tip = Eigen::Vector2d(x_min + c.x2 * Lx, y_min + c.y2 * Ly);
+                            break;
+                        } else if (c.type == CutoutShapeType::EdgeNotch) {
+                            if (c.notch_edge == "right") {
+                                tip = Eigen::Vector2d(x_min + (1.0 - c.rx) * Lx, y_min + c.cy * Ly);
+                            } else if (c.notch_edge == "top") {
+                                tip = Eigen::Vector2d(x_min + c.cx * Lx, y_min + (1.0 - c.rx) * Ly);
+                            } else if (c.notch_edge == "bottom") {
+                                tip = Eigen::Vector2d(x_min + c.cx * Lx, y_min + c.rx * Ly);
+                            } else {
+                                tip = Eigen::Vector2d(x_min + c.rx * Lx, y_min + c.cy * Ly);
+                            }
+                            break;
+                        }
+                    }
+                    const double rx = x - tip.x();
+                    const double ry = y - tip.y();
+                    const double r = std::hypot(rx, ry);
+                    const double th = std::atan2(ry, rx);
+                    const double nu_eff = (std::abs(rule.normal_ratio) > 1e-12) ? rule.normal_ratio : 0.30;
+                    const double kappa_k = 3.0 - 4.0 * nu_eff;
+                    const double scale_k = std::sqrt(std::max(1.0, std::max(Lx, Ly))) * std::sqrt(std::max(r, 1e-6 * a0));
+                    const double half = 0.5 * th;
+                    const double c_h = std::cos(half), s_h = std::sin(half);
+                    if (rule.affine_mode == "k_field_mode1") {
+                        const double f = kappa_k - std::cos(th);
+                        vel = Eigen::Vector2d(scale_k * c_h * f / std::max(1.0, kappa_k),
+                                              scale_k * s_h * f / std::max(1.0, kappa_k));
+                    } else {
+                        vel = Eigen::Vector2d(scale_k * s_h * (kappa_k + 2.0 + std::cos(th)) / std::max(1.0, kappa_k),
+                                              scale_k * c_h * (kappa_k - 2.0 + std::cos(th)) / std::max(1.0, kappa_k));
+                    }
+                } else if (rule.affine_mode == "combined_shear_normal") {
+                    vel = Eigen::Vector2d(rel_corner.y(), rule.normal_ratio * rel_corner.y());
                 } else {
                     // default: simple_shear_x -> u_x = alpha * (y - y_min)
                     vel = Eigen::Vector2d(rel_corner.y(), 0.0);
@@ -1136,6 +1186,12 @@ Eigen::Matrix2d MacroscopicGeometryConfig::computeMacroscopicF(double alpha) con
                 F(0, 1) = -std::sin(alpha);
                 F(1, 0) = std::sin(alpha);
                 F(1, 1) = std::cos(alpha);
+            } else if (rule.affine_mode == "combined_shear_normal") {
+                F(0, 1) = alpha;
+                F(1, 1) = 1.0 + rule.normal_ratio * alpha;
+            } else if (rule.affine_mode == "bending" || rule.affine_mode == "k_field_mode1" || rule.affine_mode == "k_field_mode2") {
+                // Non-affine boundary field: keep macroscopic warm-start identity
+                F = Eigen::Matrix2d::Identity();
             } else if (rule.affine_mode == "simple_shear_y") {
                 F(1, 0) = alpha;
             } else {
@@ -1354,6 +1410,15 @@ double MacroscopicGeometryConfig::extractPrimaryStress(
             }
             if (rule.affine_mode == "pure_shear") {
                 return 0.5 * (stress_tensor(0, 0) - stress_tensor(1, 1));
+            }
+            if (rule.affine_mode == "bending") {
+                return stress_tensor(0, 0);
+            }
+            if (rule.affine_mode == "k_field_mode1") {
+                return stress_tensor(1, 1);
+            }
+            if (rule.affine_mode == "k_field_mode2") {
+                return stress_tensor(0, 1);
             }
             if ((rule.affine_mode == "circumferential_shear" || rule.affine_mode == "torsion") && torque_available) {
                 return computeRimTorque(userData, *current_points);

@@ -105,9 +105,18 @@ struct IndenterConfig {
     // Wedge half-angle in degrees (for IndenterShapeType::Wedge)
     double wedge_half_angle_deg = 70.3;
 
+    // Optional general ramp for Indent -> Scratch -> Retract/Unload protocols:
+    // When use_depth_ramp is true, depth(alpha) = start_depth_a0 + alpha*(max_depth_a0 - start_depth_a0)
+    // and tip center moves laterally by alpha * lateral_stroke_a0 (in units of a_0).
+    bool use_depth_ramp = false;
+    double start_depth_a0 = 0.0;
+    double lateral_stroke_a0 = 0.0;
+
     // Cached physical parameters computed during bounds setup
     double physical_radius = 25.0;
     double physical_max_depth = 5.0;
+    double physical_start_depth = 0.0;
+    double physical_lateral_stroke = 0.0;
     double physical_cx = 50.0;
     double physical_y_top = 100.0;
     double physical_cushion_offset = 0.20;
@@ -147,8 +156,11 @@ struct BoundaryZoneRule {
     bool lock_x = true;
     bool lock_y = true;
 
-    // Affine mode: "simple_shear_x", "simple_shear_y", "uniaxial_y", "uniaxial_x", "pure_shear", "biaxial"
+    // Affine mode: "simple_shear_x", "simple_shear_y", "uniaxial_y", "uniaxial_x", "pure_shear", "biaxial",
+    // "bending", "k_field_mode1", "k_field_mode2", "combined_shear_normal"
     std::string affine_mode = "simple_shear_x";
+    // Ratio for combined_shear_normal (eyy / gxy) or effective Poisson ratio for bending/k_field
+    double normal_ratio = 0.0;
 
     // PrescribedTraction: "cartesian" (t0 = (tx, ty)), "radial_outward" / "radial_inward" (unit normal
     // traction away from / toward the contour's pivot), "circumferential_shear" (unit tangential traction)

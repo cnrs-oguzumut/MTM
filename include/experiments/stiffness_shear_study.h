@@ -36,6 +36,7 @@ struct StiffnessShearConfig {
     bool initial_mesh_only = false;      // If true, only generate initial mesh and export JSON (fast preview)
     std::string initial_mesh_json = "scratch/initial_lattice.json";
     std::string geometry_json = "";      // Optional macroscopic geometry & boundary conditions JSON
+    std::string init_checkpoint_path = ""; // Optional checkpoint to evaluate tangent stiffness on deformed state
 };
 
 struct StiffnessShearPoint {

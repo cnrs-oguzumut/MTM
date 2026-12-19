@@ -21,6 +21,8 @@ void MacroscopicGeometryConfig::setupIndenterBounds(double lattice_a0,
     a0 = (lattice_a0 > 1e-8) ? lattice_a0 : 1.0;
     indenter.physical_radius = std::max(1e-4 * a0, indenter.radius_a0 * a0);
     indenter.physical_max_depth = std::max(0.0, indenter.max_depth_a0 * a0);
+    indenter.physical_start_depth = std::max(0.0, indenter.start_depth_a0 * a0);
+    indenter.physical_lateral_stroke = indenter.lateral_stroke_a0 * a0;
     indenter.physical_cx = x_min + indenter.cx * Lx;
     indenter.physical_cushion_offset = std::max(0.0, indenter.cushion_offset_a0 * a0);
 
@@ -42,9 +44,14 @@ void MacroscopicGeometryConfig::setupIndenterBounds(double lattice_a0,
 }
 
 Eigen::Vector2d MacroscopicGeometryConfig::getIndenterPosition(double alpha) const {
-    double depth = std::max(0.0, alpha) * indenter.physical_max_depth;
+    const double depth = indenter.use_depth_ramp
+        ? std::max(0.0, indenter.physical_start_depth + alpha * (indenter.physical_max_depth - indenter.physical_start_depth))
+        : std::max(0.0, alpha) * indenter.physical_max_depth;
+    const double cx = indenter.use_depth_ramp
+        ? (indenter.physical_cx + alpha * indenter.physical_lateral_stroke)
+        : indenter.physical_cx;
     double y_center = indenter.physical_y_top + indenter.physical_radius - depth;
-    return Eigen::Vector2d(indenter.physical_cx, y_center);
+    return Eigen::Vector2d(cx, y_center);
 }
 
 MacroscopicGeometryConfig::IndenterPointContact
@@ -54,11 +61,15 @@ MacroscopicGeometryConfig::evaluateIndenterContact(const Eigen::Vector2d& p,
     IndenterPointContact res;
     if (!isIndenterActive()) return res;
 
-    const double depth = std::max(0.0, alpha) * indenter.physical_max_depth;
+    const double depth = indenter.use_depth_ramp
+        ? std::max(0.0, indenter.physical_start_depth + alpha * (indenter.physical_max_depth - indenter.physical_start_depth))
+        : std::max(0.0, alpha) * indenter.physical_max_depth;
     const double y_tip = indenter.physical_y_top - depth - extra_margin;
     const double R_eff = indenter.physical_radius + extra_margin;
     const double kc = indenter.penalty_stiffness;
-    const double cx = indenter.physical_cx;
+    const double cx = indenter.use_depth_ramp
+        ? (indenter.physical_cx + alpha * indenter.physical_lateral_stroke)
+        : indenter.physical_cx;
 
     switch (indenter.shape) {
     case IndenterShapeType::Cylinder: {

@@ -2164,6 +2164,25 @@ void single_dislocation_cylinder_relaxation(int caller_id, int nx, int ny,
   }
   std::cout << "Dislocation profiles exported to dislocation_profiles.json and dislocation_profiles.csv" << std::endl;
   std::cout << "==============================================================\n" << std::endl;
+  if (!square_points.empty() && !active_elements.empty()) {
+    ConfigurationSaver::CheckpointData chk_final;
+    chk_final.nx = nx;
+    chk_final.ny = ny;
+    chk_final.iteration = 0;
+    chk_final.current_alpha = load.loading() ? load.alpha_end : 0.0;
+    chk_final.step_size = load.loading() ? load.step : 0.0;
+    chk_final.alpha_end = load.loading() ? load.alpha_end : 0.0;
+    chk_final.mode = (load.loading() && load.step < 0.0) ? "negative" : "positive";
+    chk_final.seed = 0;
+    chk_final.enable_remeshing = enable_remeshing;
+    chk_final.F_ext = F_ext;
+    chk_final.points = square_points;
+    for (const auto &p : square_points_ref) chk_final.ref_points.push_back(p.coord);
+    chk_final.elements = userData.elements;
+    chk_final.active_elements = active_elements;
+    ConfigurationSaver::saveCheckpoint("checkpoints/final.chk", chk_final);
+    ConfigurationSaver::saveCheckpoint("checkpoints/latest.chk", chk_final);
+  }
   std::cout << "=== VOLTERRA DISLOCATION RELAXATION COMPLETE ===\n" << std::endl;
 }
 

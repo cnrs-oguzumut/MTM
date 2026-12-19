@@ -391,6 +391,102 @@ void test_remesher_invariants() {
               << "), index bounds, and positive areas verified." << std::endl;
 }
 
+void test_new_mechanics_bcs_and_indenter_ramp() {
+    auto pts = LatticeGenerator::generate_2d_lattice(10, 10, 1.0, "square");
+    MacroscopicGeometryConfig g;
+    g.enabled = true;
+    g.setPhysicalBoundsFromPoints(pts, 1.0);
+
+    // 1. Pure bending: symmetric x displacement (odd in y), positive quadratic y deflection
+    {
+        BoundaryZoneRule r;
+        r.region = BoundaryRegionType::OuterPerimeter;
+        r.kind = BoundaryConditionKind::AffineDeformation;
+        r.affine_mode = "bending";
+        r.normal_ratio = 0.30;
+        g.boundary_rules = {r};
+        std::vector<std::pair<int, int>> im, fm;
+        std::vector<int> role;
+        std::vector<Eigen::Vector2d> vel;
+        g.buildBoundaryDOFs(pts, im, fm, role, vel);
+        bool saw_driven = false;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            if (role[i] == 2) {
+                saw_driven = true;
+                MTM_CHECK(std::isfinite(vel[i].x()) && std::isfinite(vel[i].y()));
+                MTM_CHECK(vel[i].y() >= -1e-12);
+            }
+        }
+        MTM_CHECK(saw_driven);
+        MTM_CHECK(g.computeMacroscopicF(0.05).isApprox(Eigen::Matrix2d::Identity(), 1e-12));
+    }
+
+    // 2. LEFM K-field Mode-I & Mode-II around a PreCrack tip
+    {
+        GeometryCutout crack;
+        crack.type = CutoutShapeType::PreCrack;
+        crack.enabled = true;
+        crack.x1 = 0.0; crack.y1 = 0.5;
+        crack.x2 = 0.4; crack.y2 = 0.5;
+        crack.thickness = 0.02;
+        g.cutouts = {crack};
+        for (const char* mode : {"k_field_mode1", "k_field_mode2"}) {
+            BoundaryZoneRule r;
+            r.region = BoundaryRegionType::OuterPerimeter;
+            r.kind = BoundaryConditionKind::AffineDeformation;
+            r.affine_mode = mode;
+            r.normal_ratio = 0.30;
+            g.boundary_rules = {r};
+            std::vector<std::pair<int, int>> im, fm;
+            std::vector<int> role;
+            std::vector<Eigen::Vector2d> vel;
+            g.buildBoundaryDOFs(pts, im, fm, role, vel);
+            double max_v = 0.0;
+            for (size_t i = 0; i < pts.size(); ++i) {
+                if (role[i] == 2) {
+                    MTM_CHECK(std::isfinite(vel[i].x()) && std::isfinite(vel[i].y()));
+                    max_v = std::max(max_v, vel[i].norm());
+                }
+            }
+            MTM_CHECK(max_v > 1.0);
+        }
+        g.cutouts.clear();
+    }
+
+    // 3. Combined shear + normal confinement
+    {
+        BoundaryZoneRule r;
+        r.region = BoundaryRegionType::TopEdge;
+        r.kind = BoundaryConditionKind::AffineDeformation;
+        r.affine_mode = "combined_shear_normal";
+        r.normal_ratio = -0.25;
+        g.boundary_rules = {r};
+        const Eigen::Matrix2d F = g.computeMacroscopicF(0.2);
+        MTM_CHECK_NEAR(F(0, 1), 0.2, 1e-12);
+        MTM_CHECK_NEAR(F(1, 1), 0.95, 1e-12);
+    }
+
+    // 4. Indenter general ramp (scratch + retract/unload)
+    {
+        g.indenter.enabled = true;
+        g.indenter.use_depth_ramp = true;
+        g.indenter.cx = 0.5;
+        g.indenter.radius_a0 = 3.0;
+        g.indenter.start_depth_a0 = 2.0;
+        g.indenter.max_depth_a0 = 0.0; // retract from 2.0 to 0.0
+        g.indenter.lateral_stroke_a0 = 1.5;
+        g.setupIndenterBounds(1.0, &pts);
+        const Eigen::Vector2d p0 = g.getIndenterPosition(0.0);
+        const Eigen::Vector2d p1 = g.getIndenterPosition(1.0);
+        MTM_CHECK_NEAR(p1.x() - p0.x(), 1.5, 1e-12);
+        MTM_CHECK_NEAR(p1.y() - p0.y(), 2.0, 1e-12);
+        g.indenter.enabled = false;
+        g.indenter.use_depth_ramp = false;
+    }
+
+    std::cout << "[PASS] New mechanics BCs (bending, k_field_mode1/2, combined_shear_normal, indenter ramp) verified." << std::endl;
+}
+
 } // namespace
 
 void run_geometry_and_bcs_tests() {
@@ -398,4 +494,5 @@ void run_geometry_and_bcs_tests() {
     test_rigid_force_grip_fd_and_equilibrium();
     test_bc_roles_rollers_and_torsion();
     test_remesher_invariants();
+    test_new_mechanics_bcs_and_indenter_ramp();
 }

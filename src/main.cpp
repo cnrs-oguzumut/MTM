@@ -166,6 +166,7 @@ int main(int argc, char** argv) {
     stiff_cfg.initial_mesh_only = opts.stiffness_initial_mesh_only;
     stiff_cfg.initial_mesh_json = opts.stiffness_initial_mesh_json;
     stiff_cfg.geometry_json = opts.geometry_json;
+    stiff_cfg.init_checkpoint_path = opts.stiffness_from_checkpoint;
 
     runStiffnessShearStudy(stiff_cfg);
     return 0;
@@ -199,6 +200,12 @@ int main(int argc, char** argv) {
   lcfg.potential_mode = opts.potential_mode;
   lcfg.geometry_json = opts.geometry_json;
   lcfg.save_vtk_every = opts.save_vtk_every;
+  lcfg.init_checkpoint_path = opts.init_from_checkpoint;
+  lcfg.reanchor_reference = opts.reanchor_reference;
+  lcfg.reset_plastic_memory = opts.reset_plastic_memory;
+  lcfg.recarve_geometry = opts.recarve_geometry;
+  lcfg.save_final_checkpoint = opts.save_final_checkpoint;
+  lcfg.compact_output = opts.compact_output;
   if (opts.mode == "positive") {
     lcfg.alpha_min = opts.alpha_start;
     lcfg.alpha_max = opts.alpha_end;

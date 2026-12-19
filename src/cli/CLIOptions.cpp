@@ -146,6 +146,23 @@ bool parse_cli_options(int argc, char** argv, CLIOptions& opts, std::string& err
         opts.restart_checkpoint = arg.substr(10);
       } else if (arg == "--restart" && i + 1 < argc) {
         opts.restart_checkpoint = argv[++i];
+      } else if (arg.rfind("--init-from-checkpoint=", 0) == 0) {
+        opts.init_from_checkpoint = arg.substr(23);
+      } else if (arg.rfind("--reanchor-reference=", 0) == 0) {
+        opts.reanchor_reference = std::stoi(arg.substr(21)) != 0;
+      } else if (arg.rfind("--reset-plastic-memory=", 0) == 0) {
+        opts.reset_plastic_memory = std::stoi(arg.substr(23)) != 0;
+      } else if (arg.rfind("--recarve-geometry=", 0) == 0) {
+        opts.recarve_geometry = std::stoi(arg.substr(19)) != 0;
+      } else if (arg.rfind("--save-final-checkpoint=", 0) == 0) {
+        opts.save_final_checkpoint = std::stoi(arg.substr(24)) != 0;
+      } else if (arg.rfind("--compact-output=", 0) == 0) {
+        opts.compact_output = std::stoi(arg.substr(17)) != 0;
+      } else if (arg == "--compact-output") {
+        opts.compact_output = true;
+      } else if (arg.rfind("--stiffness-from-checkpoint=", 0) == 0) {
+        opts.stiffness_from_checkpoint = arg.substr(28);
+        opts.run_stiffness_study = true;
       } else if (arg.rfind("--beta=", 0) == 0) {
         opts.beta = std::stod(arg.substr(7));
       } else if (arg.rfind("--K=", 0) == 0) {
@@ -337,6 +354,10 @@ bool parse_cli_options(int argc, char** argv, CLIOptions& opts, std::string& err
       error_message = "Error: --triangular-reference is not supported with Zanzotto potential (--potential-mode=3).";
       return false;
     }
+  }
+
+  if (opts.compact_output) {
+    opts.save_triangle_data = false;
   }
 
   if (opts.restart_checkpoint.empty()) {

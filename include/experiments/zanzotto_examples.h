@@ -31,6 +31,12 @@ struct ZanzottoLoadingConfig {
     int potential_mode = 3;
     std::string geometry_json = "";
     int save_vtk_every = 0;
+    std::string init_checkpoint_path = "";
+    bool reanchor_reference = true;
+    bool reset_plastic_memory = false;
+    bool recarve_geometry = false;
+    bool save_final_checkpoint = true;
+    bool compact_output = false;
 };
 
 struct ZanzottoRestartConfig {

@@ -532,6 +532,15 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
   int potential_mode = cfg.potential_mode;
   const std::string& geometry_json = cfg.geometry_json;
   int save_vtk_every = cfg.save_vtk_every;
+  const std::string& init_checkpoint_path = cfg.init_checkpoint_path;
+  const bool reanchor_reference = cfg.reanchor_reference;
+  const bool reset_plastic_memory = cfg.reset_plastic_memory;
+  const bool recarve_geometry = cfg.recarve_geometry;
+  const bool save_final_checkpoint = cfg.save_final_checkpoint;
+  const bool compact_output = cfg.compact_output;
+  if (compact_output) {
+    save_triangle_data = false;
+  }
 
   MacroscopicGeometryConfig macro_geom;
   bool has_custom_geom = false;
@@ -641,7 +650,61 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
   std::array<double, 2> offsets = {0.0, 0.0};
   double theta_rot = 0.0;
 
-  if (has_custom_geom && macro_geom.microstructure.mode != MicrostructureMode::SingleCrystal) {
+  // ==================== OPTIONAL STAGE-HANDOFF CHECKPOINT (--init-from-checkpoint) ====================
+  ConfigurationSaver::CheckpointData init_chk;
+  const bool has_init_chk = (restart_chk == nullptr && !init_checkpoint_path.empty());
+  if (has_init_chk) {
+    if (!ConfigurationSaver::loadCheckpoint(init_checkpoint_path, init_chk, dndx)) {
+      std::cerr << "[INIT-CHECKPOINT] Fatal: could not load checkpoint from " << init_checkpoint_path << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    const std::string active_rf = (reference_frame() == ReferenceFrame::Triangular) ? "triangular" : "square";
+    if (!init_chk.reference_frame_tag.empty() && init_chk.reference_frame_tag != active_rf) {
+      std::cerr << "[INIT-CHECKPOINT] Fatal: reference frame mismatch (checkpoint='"
+                << init_chk.reference_frame_tag << "', requested='" << active_rf << "')." << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    square_points = init_chk.points;
+    if (reset_plastic_memory) {
+      for (auto &pt : square_points) {
+        pt.F_plastic_node.setIdentity();
+        pt.F_total_node.setIdentity();
+        pt.cumulative_plastic_slip = 0.0;
+      }
+    }
+    DomainInfo init_dom = compute_domain_size(square_points);
+    domain_dims = DomainDimensions(init_dom.get_width(), init_dom.get_height());
+    offsets = (lattice_type == "square")
+        ? std::array<double, 2>{lattice_constant, lattice_constant}
+        : std::array<double, 2>{lattice_constant / 2.0,
+                                (sqrt(3.0) / 2.0) * lattice_constant};
+    theta_rot = 0.0;
+    ConfigurationSaver::setReferenceRotationDeg(theta_rot);
+    if (has_custom_geom && !is_periodic_micro) {
+      macro_geom.setPhysicalBoundsFromPoints(square_points, optimal_lattice_parameter);
+      if (recarve_geometry) {
+        const size_t before_n = square_points.size();
+        square_points = macro_geom.carveLatticePoints(square_points, lattice_constant);
+        std::cout << "[INIT-CHECKPOINT] Recarved geometry: " << before_n << " -> " << square_points.size()
+                  << " surviving atoms." << std::endl;
+      }
+      if (reanchor_reference || recarve_geometry || init_chk.ref_points.size() != square_points.size()) {
+        square_points_ref = square_points;
+      } else {
+        square_points_ref = square_points;
+        for (size_t j = 0; j < square_points_ref.size(); ++j) {
+          square_points_ref[j].coord = init_chk.ref_points[j];
+        }
+      }
+      macro_geom.setPhysicalBoundsFromPoints(square_points_ref, optimal_lattice_parameter);
+    } else {
+      square_points_ref = square_points;
+    }
+    std::cout << "[INIT-CHECKPOINT] Loaded " << square_points.size() << " nodes from "
+              << init_checkpoint_path << " (reanchor=" << (reanchor_reference ? 1 : 0)
+              << ", reset_plastic=" << (reset_plastic_memory ? 1 : 0)
+              << ", recarve=" << (recarve_geometry ? 1 : 0) << ")." << std::endl;
+  } else if (has_custom_geom && macro_geom.microstructure.mode != MicrostructureMode::SingleCrystal) {
     if (restart_chk != nullptr && restart_chk->has_gb_tangential_shift &&
         macro_geom.microstructure.mode == MicrostructureMode::Bicrystal) {
       macro_geom.microstructure.gb_tangential_shift_a0 = restart_chk->gb_tangential_shift_a0;
@@ -731,7 +794,7 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
   }
   ConfigurationSaver::setReferenceRotationDeg(theta_rot);
 
-  if (has_custom_geom && !is_periodic_micro) {
+  if (!has_init_chk && has_custom_geom && !is_periodic_micro) {
     square_points = macro_geom.carveLatticePoints(square_points, lattice_constant);
     square_points_ref = square_points;
   }
@@ -812,7 +875,7 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
   const bool original_indenter_enabled =
       has_custom_geom ? macro_geom.indenter.enabled : false;
   const bool stage1_pre_relax_active =
-      has_custom_geom && (restart_chk == nullptr) &&
+      has_custom_geom && (restart_chk == nullptr) && !has_init_chk &&
       (macro_geom.microstructure.relax_only ||
        macro_geom.microstructure.pre_relax_gb);
 
@@ -924,6 +987,27 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
     }
     std::cout << "[RESTART] Loaded " << square_points.size() << " nodes, "
               << elements.size() << " elements (" << active_elements.size() << " active)" << std::endl;
+  } else if (has_init_chk && !recarve_geometry && !init_chk.active_elements.empty()) {
+    elements.clear();
+    active_elements.clear();
+    for (size_t e : init_chk.active_elements) {
+      if (e >= init_chk.elements.size()) continue;
+      active_elements.push_back(elements.size());
+      elements.push_back(init_chk.elements[e]);
+    }
+    for (auto &element : elements) {
+      element.set_shape_derivatives(dndx);
+      element.setReferenceArea(ref_setup.element_area);
+      if (reset_plastic_memory) {
+        element.resetPlasticMemory();
+      }
+      element.set_reference_mesh(square_points);
+      element.set_dof_mapping(full_mapping);
+      element.setExternalDeformation(pbc ? init_chk.F_ext : Eigen::Matrix2d::Identity());
+      element.calculate_deformation_gradient(square_points);
+    }
+    std::cout << "[INIT-CHECKPOINT] Reused " << elements.size() << " elements ("
+              << active_elements.size() << " active) with new stage BC mapping." << std::endl;
   } else {
     auto [mesh_elems, mesh_act_elems] = mesher.createMesh(
         square_points, free_dofs, Eigen::Matrix2d::Identity(), &dndx);
@@ -1372,9 +1456,14 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
                  "preset (shear, cauchy_shear); ignored." << std::endl;
   }
   double relax_strain_sigma0 = 0.0; // stress after the relaxation step (start of the stress schedule)
-  Eigen::Matrix2d F_bar_state = (restart_chk != nullptr) ? restart_chk->F_ext : Eigen::Matrix2d::Identity();
+  const Eigen::Matrix2d F_init_ext = has_init_chk ? init_chk.F_ext : Eigen::Matrix2d::Identity();
+  Eigen::Matrix2d F_bar_state = (restart_chk != nullptr) ? restart_chk->F_ext
+      : (has_init_chk ? init_chk.F_ext : Eigen::Matrix2d::Identity());
   Eigen::Matrix2d F_stage1 = (restart_chk != nullptr && restart_chk->has_F_stage1)
-      ? restart_chk->F_stage1 : Eigen::Matrix2d::Identity(); // box after the alpha = 0 relaxation (schedule origin)
+      ? restart_chk->F_stage1
+      : (has_init_chk ? (reanchor_reference ? init_chk.F_ext
+                                            : (init_chk.has_F_stage1 ? init_chk.F_stage1 : Eigen::Matrix2d::Identity()))
+                      : Eigen::Matrix2d::Identity()); // box after the alpha = 0 relaxation (schedule origin)
   Eigen::Matrix2d F_bar_n = F_bar_state, F_bar_nm1 = F_bar_state;
   double F_bar_dalpha_n = 0.0;
   bool F_bar_hist_smooth = false;
@@ -1558,6 +1647,10 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
     });
   }
   int avalanche_counter = 0;
+  Eigen::Matrix2d last_F_ext = F_bar_state;
+  double last_alpha = alpha_values.empty() ? alpha_min : alpha_values.front();
+  int last_iteration = (restart_chk != nullptr ? restart_chk->iteration : 0);
+  Eigen::Matrix2d prev_pbc_F_ext = F_init_ext;
 
   // Process each alpha value
   int total_steps = static_cast<int>(alpha_values.size()) - 1; // grows after a nonzero-strain relaxation step
@@ -1621,6 +1714,16 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
 
     Eigen::Matrix2d dF_ext;
     dF_ext << 1.0, actual_dalpha, 0.0, 1.0;
+
+    if (has_init_chk && !stress_ctrl_enabled && pbc) {
+      if (reanchor_reference) {
+        Eigen::Matrix2d F_inc;
+        F_inc << 1.0, alpha, 0.0, 1.0;
+        F_ext = F_inc * F_init_ext;
+      }
+      dF_ext = F_ext * prev_pbc_F_ext.inverse();
+      prev_pbc_F_ext = F_ext;
+    }
 
     if (stress_ctrl_enabled) {
       // Which F_bar components are unknowns, and their nominal targets
@@ -2549,6 +2652,9 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
 
     post_energy_previous = post_energy;
     post_stress_previous = post_stress;
+    last_F_ext = F_ext;
+    last_alpha = alpha;
+    last_iteration = (restart_chk != nullptr ? restart_chk->iteration + static_cast<int>(i) + 1 : static_cast<int>(i) + 1);
 
     if (stress_relax_strain_step) {
       // Stress schedule from the relaxed state: sigma_0 + k |dalpha| up to alpha_end. With --relax-stress, a
@@ -2573,7 +2679,7 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
 
 
     // ==================== STAGE 1 -> STAGE 2 PROTOCOL HANDOVER ====================
-    if (has_custom_geom && i == 0 && restart_chk == nullptr) {
+    if (has_custom_geom && i == 0 && restart_chk == nullptr && !has_init_chk) {
       if (macro_geom.microstructure.relax_only || alpha_values.size() <= 1) {
         std::cout << "[Stage 1/1] Equilibration complete at alpha = 0 (Relax Only mode). Stopping cleanly." << std::endl;
         break;
@@ -2661,6 +2767,34 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
         break;
       }
     }
+  }
+  if (save_final_checkpoint && !square_points.empty() && !active_elements.empty()) {
+    ConfigurationSaver::CheckpointData chk_final;
+    chk_final.nx = nx;
+    chk_final.ny = ny;
+    chk_final.iteration = last_iteration;
+    chk_final.current_alpha = last_alpha;
+    chk_final.step_size = step_size;
+    chk_final.alpha_end = alpha_max;
+    chk_final.mode = (step_size > 0 ? "positive" : "negative");
+    chk_final.seed = seed;
+    chk_final.enable_remeshing = enable_remeshing;
+    chk_final.F_ext = last_F_ext;
+    chk_final.points = square_points;
+    chk_final.F_stage1 = F_stage1;
+    chk_final.has_F_stage1 = stress_ctrl_enabled || has_init_chk;
+    chk_final.relaxation_step = false;
+    if (has_custom_geom && macro_geom.microstructure.mode == MicrostructureMode::Bicrystal) {
+      chk_final.gb_tangential_shift_a0 = macro_geom.microstructure.gb_tangential_shift_a0;
+      chk_final.has_gb_tangential_shift = true;
+    }
+    if (has_custom_geom && !is_periodic_micro) {
+      for (const auto &p : square_points_ref) chk_final.ref_points.push_back(p.coord);
+    }
+    chk_final.elements = elements;
+    chk_final.active_elements = active_elements;
+    ConfigurationSaver::saveCheckpoint("checkpoints/final.chk", chk_final);
+    ConfigurationSaver::saveCheckpoint("checkpoints/latest.chk", chk_final);
   }
   ConfigurationSaver::setReferenceRotationDeg(theta_rot);
   set_relaxation_max_iterations(0);
