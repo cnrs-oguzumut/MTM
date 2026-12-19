@@ -301,7 +301,7 @@ void MacroscopicGeometryConfig::buildBoundaryDOFs(
                                               scale_k * s_h * f / std::max(1.0, kappa_k));
                     } else {
                         vel = Eigen::Vector2d(scale_k * s_h * (kappa_k + 2.0 + std::cos(th)) / std::max(1.0, kappa_k),
-                                              scale_k * c_h * (kappa_k - 2.0 + std::cos(th)) / std::max(1.0, kappa_k));
+                                              -scale_k * c_h * (kappa_k - 2.0 + std::cos(th)) / std::max(1.0, kappa_k));
                     }
                 } else if (rule.affine_mode == "combined_shear_normal") {
                     vel = Eigen::Vector2d(rel_corner.y(), rule.normal_ratio * rel_corner.y());
@@ -1334,6 +1334,55 @@ void MacroscopicGeometryConfig::applyLoadStep(
     }
 }
 
+double MacroscopicGeometryConfig::computeBendingMoment(
+    const UserData* userData,
+    const std::vector<Point2D>& current_points) const {
+    if (!userData || current_points.empty() || userData->active_elements.empty()) return 0.0;
+    const double normalisation = userData->calculator.getUnitCellArea();
+    if (normalisation <= 1e-15 || Ly <= 1e-12) return 0.0;
+
+    const double y_c = y_min + 0.5 * Ly;
+    double area_tot = 0.0;
+    double moment_sum = 0.0;
+    const size_t n_pts = current_points.size();
+
+    for (size_t elem_idx : userData->active_elements) {
+        if (elem_idx >= userData->elements.size()) continue;
+        const auto& elem = userData->elements[elem_idx];
+        const int i0 = elem.getNodeIndex(0);
+        const int i1 = elem.getNodeIndex(1);
+        const int i2 = elem.getNodeIndex(2);
+        if (i0 < 0 || i1 < 0 || i2 < 0 ||
+            static_cast<size_t>(i0) >= n_pts ||
+            static_cast<size_t>(i1) >= n_pts ||
+            static_cast<size_t>(i2) >= n_pts) continue;
+
+        const Eigen::Vector2d& p0 = current_points[i0].coord;
+        const Eigen::Vector2d& p1 = current_points[i1].coord;
+        const Eigen::Vector2d& p2 = current_points[i2].coord;
+        const double A_e = 0.5 * std::abs((p1.x() - p0.x()) * (p2.y() - p0.y()) -
+                                          (p2.x() - p0.x()) * (p1.y() - p0.y()));
+        if (A_e <= 1e-15) continue;
+
+        const Eigen::Matrix2d& F = elem.getDeformationGradient();
+        const double detF = F.determinant();
+        if (std::abs(detF) <= 1e-12) continue;
+
+        const auto result = reduce_metric(elem.getMetricTensor());
+        const Eigen::Matrix2d dE_dC = userData->calculator.calculate_derivative(
+            result.C_reduced, userData->derivative_function) / normalisation;
+        const Eigen::Matrix2d P_stress = 2.0 * F * result.m_matrix * dE_dC * result.m_matrix.transpose();
+        const double sigma_xx = (P_stress * F.transpose())(0, 0) / detF;
+        const double y_e = (p0.y() + p1.y() + p2.y()) / 3.0;
+
+        area_tot += A_e;
+        moment_sum += A_e * (y_e - y_c) * sigma_xx;
+    }
+
+    if (area_tot <= 1e-15) return 0.0;
+    return -(12.0 / (area_tot * Ly)) * moment_sum;
+}
+
 double MacroscopicGeometryConfig::extractPrimaryStress(
     const Eigen::Matrix2d& stress_tensor,
     const std::vector<Point2D>* current_points,
@@ -1412,7 +1461,9 @@ double MacroscopicGeometryConfig::extractPrimaryStress(
                 return 0.5 * (stress_tensor(0, 0) - stress_tensor(1, 1));
             }
             if (rule.affine_mode == "bending") {
-                return stress_tensor(0, 0);
+                return (userData != nullptr && current_points != nullptr)
+                    ? computeBendingMoment(userData, *current_points)
+                    : stress_tensor(0, 0);
             }
             if (rule.affine_mode == "k_field_mode1") {
                 return stress_tensor(1, 1);

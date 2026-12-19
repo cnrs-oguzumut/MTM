@@ -442,13 +442,24 @@ void test_new_mechanics_bcs_and_indenter_ramp() {
             std::vector<Eigen::Vector2d> vel;
             g.buildBoundaryDOFs(pts, im, fm, role, vel);
             double max_v = 0.0;
+            bool checked_ahead = false;
             for (size_t i = 0; i < pts.size(); ++i) {
                 if (role[i] == 2) {
                     MTM_CHECK(std::isfinite(vel[i].x()) && std::isfinite(vel[i].y()));
                     max_v = std::max(max_v, vel[i].norm());
+                    // Ahead of crack tip (theta ~ 0): Mode-II u_y = -scale * cos(th/2) * (kappa - 2 + cos(th)) / kappa < 0
+                    if (std::string(mode) == "k_field_mode2" &&
+                        pts[i].coord.x() > g.x_min + 0.5 * g.Lx &&
+                        std::abs(pts[i].coord.y() - (g.y_min + 0.5 * g.Ly)) <= 0.6) {
+                        MTM_CHECK(vel[i].y() < 0.0);
+                        checked_ahead = true;
+                    }
                 }
             }
             MTM_CHECK(max_v > 1.0);
+            if (std::string(mode) == "k_field_mode2") {
+                MTM_CHECK(checked_ahead);
+            }
         }
         g.cutouts.clear();
     }

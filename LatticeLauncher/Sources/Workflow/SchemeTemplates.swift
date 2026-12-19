@@ -115,11 +115,13 @@ public enum SchemeTemplates {
                 ),
                 WorkflowStage(
                     name: "Lateral Scratch (Δx = +4 a₀)",
-                    kind: .nanoindentation(IndenterStageConfig(shape: .cylinder, contactMode: .kinematic, cx: 0.45, radiusA0: 12.0, startDepthA0: 3.5, endDepthA0: 3.5, lateralStrokeA0: 4.0, steps: 16))
+                    kind: .nanoindentation(IndenterStageConfig(shape: .cylinder, contactMode: .kinematic, cx: 0.45, radiusA0: 12.0, startDepthA0: 3.5, endDepthA0: 3.5, lateralStrokeA0: 4.0, steps: 16)),
+                    handoff: StageHandoffPolicy(usePreviousCheckpoint: true, reanchorReference: false, resetPlasticMemory: false)
                 ),
                 WorkflowStage(
                     name: "Unload / Retract (3.5 → 0 a₀)",
-                    kind: .nanoindentation(IndenterStageConfig(shape: .cylinder, contactMode: .kinematic, cx: 0.45 + 4.0 / 48.0, radiusA0: 12.0, startDepthA0: 3.5, endDepthA0: 0.0, lateralStrokeA0: 0.0, steps: 15))
+                    kind: .nanoindentation(IndenterStageConfig(shape: .cylinder, contactMode: .kinematic, cx: 0.45 + 4.0 / Double(spec.nx - 1), radiusA0: 12.0, startDepthA0: 3.5, endDepthA0: 0.0, lateralStrokeA0: 0.0, steps: 15)),
+                    handoff: StageHandoffPolicy(usePreviousCheckpoint: true, reanchorReference: false, resetPlasticMemory: false)
                 )
             ]
         )
@@ -198,7 +200,11 @@ public enum SchemeTemplates {
                     kind: .geometrySurgery(SurgeryStageConfig(
                         cutout: GeometryCutoutItem(id: "hole_1", type: .circle, enabled: true, cx: 0.5, cy: 0.5, rx: 0.16, ry: 0.16),
                         outerShape: .rectangle,
-                        relaxAfterCarve: true
+                        relaxAfterCarve: true,
+                        boundaryRules: [
+                            BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: 2.0),
+                            BoundaryZoneRuleModel(region: .top, kind: .fixed, thickness_a0: 2.0)
+                        ]
                     ))
                 ),
                 WorkflowStage(

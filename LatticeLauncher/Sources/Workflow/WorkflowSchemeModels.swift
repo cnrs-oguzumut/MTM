@@ -241,7 +241,11 @@ public enum WorkflowStageKind: Codable, Equatable {
         case "stress":
             return WorkflowStage(name: "Stress Control", kind: .stressLoad(StressLoadStageConfig()))
         case "indent":
-            return WorkflowStage(name: "Indent / Scratch / Unload", kind: .nanoindentation(IndenterStageConfig()))
+            return WorkflowStage(
+                name: "Indent / Scratch / Unload",
+                kind: .nanoindentation(IndenterStageConfig()),
+                handoff: StageHandoffPolicy(usePreviousCheckpoint: true, reanchorReference: false, resetPlasticMemory: false, saveFinalCheckpoint: true)
+            )
         case "peierls":
             return WorkflowStage(name: "Volterra / Peierls", kind: .volterraPeierls(VolterraStageConfig()))
         case "surgery":

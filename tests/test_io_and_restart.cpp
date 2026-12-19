@@ -389,6 +389,43 @@ void test_multistage_handoff_recarve_and_checkpoint_stiffness() {
         MTM_CHECK(std::filesystem::exists(s4_dir / "stiffness_chk.json"));
     }
 
+    // Verify FIXED_NODES mask round-trip through saveCheckpoint / loadCheckpoint
+    {
+        auto setup = make_reference_setup("square", 3, 1.0, 2.5, square_energy);
+        ConfigurationSaver::CheckpointData src, dst;
+        MTM_CHECK(ConfigurationSaver::loadCheckpoint(s1_chk.string(), src, setup.dndx));
+        src.node_fixed_mask.assign(src.points.size(), 0);
+        src.node_fixed_mask[0] = 1;
+        src.node_fixed_mask[src.points.size() - 1] = 1;
+        const auto mask_chk = base_tmp / "fixed_mask_roundtrip.chk";
+        ConfigurationSaver::saveCheckpoint(mask_chk.string(), src);
+        MTM_CHECK(ConfigurationSaver::loadCheckpoint(mask_chk.string(), dst, setup.dndx));
+        MTM_CHECK(dst.node_fixed_mask.size() == src.points.size());
+        MTM_CHECK(dst.node_fixed_mask[0] == 1 && dst.node_fixed_mask[src.points.size() - 1] == 1);
+        MTM_CHECK(dst.node_fixed_mask[src.points.size() / 2] == 0);
+    }
+
+    // Verify compact_output suppresses VTK and intermediate checkpoints in Stage 1
+    MTM_CHECK(!std::filesystem::exists(s1_dir / "vtk_output"));
+    MTM_CHECK(!std::filesystem::exists(s1_dir / "checkpoints" / "checkpoint_00000.chk"));
+
+    // Verify sheared PBC handoff with remeshing enabled keeps undeformed box & does not crash
+    {
+        const auto rem_dir = base_tmp / "stage2_pbc_remesh";
+        std::filesystem::create_directories(rem_dir);
+        ScopedCwd cwd(rem_dir);
+        ZanzottoLoadingConfig cfg;
+        cfg.nx = 6; cfg.ny = 6;
+        cfg.alpha_min = 0.04; cfg.alpha_max = -0.04; cfg.step_size = -0.02;
+        cfg.seed = 42; cfg.enable_remeshing = true;
+        cfg.init_checkpoint_path = s1_chk.string();
+        cfg.reanchor_reference = false;
+        cfg.checkpoint_interval = 0; cfg.save_final_checkpoint = true;
+        cfg.compact_output = true; cfg.noise_level = 0.0;
+        example_1_conti_zanzotto_loading(cfg);
+        MTM_CHECK(std::filesystem::exists(rem_dir / "checkpoints" / "final.chk"));
+    }
+
     std::filesystem::remove_all(base_tmp, ec);
     std::cout << "[PASS] Multi-stage checkpoint handoff, recarving, and checkpoint stiffness eigenmodes verified." << std::endl;
 }

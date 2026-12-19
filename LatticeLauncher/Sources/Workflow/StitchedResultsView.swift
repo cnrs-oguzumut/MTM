@@ -15,6 +15,13 @@ public enum StitchedMetric: String, CaseIterable, Identifiable {
     public var id: String { rawValue }
 }
 
+public enum StitchedXAxis: String, CaseIterable, Identifiable {
+    case cumulativeAlpha = "Σ|Δα|"
+    case signedAlpha = "Signed α"
+    case step = "Step"
+    public var id: String { rawValue }
+}
+
 public struct StitchedResultsView: View {
     let scheme: WorkflowScheme
     @ObservedObject var runner: WorkflowRunner
@@ -23,6 +30,7 @@ public struct StitchedResultsView: View {
 
     @State private var subTab: StitchedSubTab = .curve
     @State private var metric: StitchedMetric = .stress
+    @State private var xAxis: StitchedXAxis = .cumulativeAlpha
     @State private var selectedVTKStageID: UUID? = nil
 
     private let stagePalette: [Color] = [
@@ -52,7 +60,15 @@ public struct StitchedResultsView: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .frame(maxWidth: 270)
+                    .frame(maxWidth: 250)
+
+                    Picker("", selection: $xAxis) {
+                        ForEach(StitchedXAxis.allCases) { x in
+                            Text(x.rawValue).tag(x)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 210)
                 }
 
                 Spacer()
@@ -100,27 +116,30 @@ public struct StitchedResultsView: View {
                 Chart {
                     ForEach(runner.stitchedPoints) { pt in
                         LineMark(
-                            x: .value("Cumulative |Δα|", pt.cumulativeAlpha),
+                            x: .value(xAxisLabel, xValue(pt)),
                             y: .value(metric.rawValue, yValue(pt)),
                             series: .value("Stage", pt.stageName)
                         )
                         .foregroundStyle(stagePalette[pt.stageIndex % stagePalette.count])
                         .lineStyle(StrokeStyle(lineWidth: 2.0))
                     }
-                    ForEach(runner.stageBoundaries) { boundary in
-                        if boundary.globalIndex > 0 {
-                            RuleMark(x: .value("Stage Boundary", boundary.cumulativeAlpha))
-                                .foregroundStyle(AppTheme.textSecondary.opacity(0.55))
-                                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                                .annotation(position: .top, alignment: .leading) {
-                                    Text("S\(boundary.stageIndex + 1)")
-                                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                        .foregroundColor(AppTheme.textSecondary)
-                                }
+                    if xAxis != .signedAlpha {
+                        ForEach(runner.stageBoundaries) { boundary in
+                            if boundary.globalIndex > 0 {
+                                let bx: Double = (xAxis == .step) ? Double(boundary.globalIndex) : boundary.cumulativeAlpha
+                                RuleMark(x: .value("Stage Boundary", bx))
+                                    .foregroundStyle(AppTheme.textSecondary.opacity(0.55))
+                                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                    .annotation(position: .top, alignment: .leading) {
+                                        Text("S\(boundary.stageIndex + 1)")
+                                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                            .foregroundColor(AppTheme.textSecondary)
+                                    }
+                            }
                         }
                     }
                 }
-                .chartXAxisLabel("Cumulative Loading Path Σ|Δα|")
+                .chartXAxisLabel(xAxisLabel)
                 .chartYAxisLabel(metric.rawValue)
                 .chartLegend(position: .bottom)
                 .padding(16)
@@ -236,6 +255,22 @@ public struct StitchedResultsView: View {
                 }
             }
             .padding(16)
+        }
+    }
+
+    private var xAxisLabel: String {
+        switch xAxis {
+        case .cumulativeAlpha: return "Cumulative Loading Path Σ|Δα|"
+        case .signedAlpha: return "Signed Loading Parameter α"
+        case .step: return "Global Step Index"
+        }
+    }
+
+    private func xValue(_ pt: StitchedCurvePoint) -> Double {
+        switch xAxis {
+        case .cumulativeAlpha: return pt.cumulativeAlpha
+        case .signedAlpha: return pt.alpha
+        case .step: return Double(pt.globalIndex)
         }
     }
 

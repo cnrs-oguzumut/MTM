@@ -272,8 +272,7 @@ public enum SchemeCompiler {
                 appendCommonSolverFlags(&args)
 
             case .volterraPeierls(let cfg):
-                let modeStr = (cfg.stepSize >= 0) ? "positive" : "negative"
-                args = ["\(spec.nx)", "\(spec.ny)", modeStr, "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
+                args = ["\(spec.nx)", "\(spec.ny)", "volterra", "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
                 args.append("--volterra")
                 args.append(String(format: "--r-free=%.4f", cfg.rFreeA0))
                 args.append(cfg.exportFullMesh ? "--full-mesh" : "--circle-only")

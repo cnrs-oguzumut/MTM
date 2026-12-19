@@ -316,9 +316,10 @@ public final class BatchSweepRunner: ObservableObject {
         let firstCompiled = SchemeCompiler.compile(scheme: scheme, runRootURL: prefixRoot, overrides: firstJob.overrides, compactOverride: compact)
         guard firstCompiled.count > 1 else { return }
 
-        // Check how many leading stages share identical signatureHash across up to first 64 jobs
+        // Check how many leading stages share identical signatureHash across ALL sweep jobs
+        // (never sample only a prefix, since slow-varying outer Cartesian axes can stay constant across early jobs).
         var sharedCount = firstCompiled.count - 1
-        for job in sampleJobs.prefix(64).dropFirst() {
+        for job in sampleJobs.dropFirst() {
             let compiled = SchemeCompiler.compile(scheme: scheme, runRootURL: prefixRoot, overrides: job.overrides, compactOverride: compact)
             for i in 0..<min(sharedCount, compiled.count) {
                 if compiled[i].signatureHash != firstCompiled[i].signatureHash || compiled[i].isAnalysisOnly {

@@ -93,6 +93,17 @@ void ConfigurationSaver::saveCheckpoint(const std::string& filename, const Check
         }
     }
 
+    if (!data.node_fixed_mask.empty()) {
+        std::vector<size_t> fixed_indices;
+        for (size_t i = 0; i < data.node_fixed_mask.size(); ++i) {
+            if (data.node_fixed_mask[i] != 0) fixed_indices.push_back(i);
+        }
+        file << "FIXED_NODES " << fixed_indices.size() << "\n";
+        for (size_t idx : fixed_indices) {
+            file << idx << "\n";
+        }
+    }
+
     file.close();
     if (std::getenv("MTM_VERBOSE_LOG") != nullptr) {
         std::cout << "[CHECKPOINT] Saved checkpoint to " << filename
@@ -113,6 +124,7 @@ bool ConfigurationSaver::loadCheckpoint(const std::string& filename, CheckpointD
     bool reading_nodes = false;
     bool reading_elements = false;
     bool reading_ref_nodes = false;
+    bool reading_fixed_nodes = false;
     size_t expected_nodes = 0;
     size_t expected_elements = 0;
 
@@ -120,6 +132,7 @@ bool ConfigurationSaver::loadCheckpoint(const std::string& filename, CheckpointD
     data.elements.clear();
     data.active_elements.clear();
     data.ref_points.clear();
+    data.node_fixed_mask.clear();
     data.reference_frame_tag = "square";
     data.gb_tangential_shift_a0 = 0.0;
     data.has_gb_tangential_shift = false;
@@ -128,7 +141,7 @@ bool ConfigurationSaver::loadCheckpoint(const std::string& filename, CheckpointD
         if (line.empty() || line[0] == '#') continue;
 
         std::istringstream iss(line);
-        if (!reading_nodes && !reading_elements && !reading_ref_nodes) {
+        if (!reading_nodes && !reading_elements && !reading_ref_nodes && !reading_fixed_nodes) {
             std::string key;
             if (!(iss >> key)) continue;
 
@@ -236,13 +249,30 @@ bool ConfigurationSaver::loadCheckpoint(const std::string& filename, CheckpointD
                 data.points.push_back(pt);
             }
         } else if (reading_ref_nodes) {
+            if (line.rfind("FIXED_NODES", 0) == 0) {
+                reading_ref_nodes = false;
+                reading_fixed_nodes = true;
+                data.node_fixed_mask.assign(data.points.size(), 0);
+                continue;
+            }
             size_t idx;
             double x, y;
             if (iss >> idx >> x >> y) data.ref_points.emplace_back(x, y);
+        } else if (reading_fixed_nodes) {
+            size_t idx;
+            if (iss >> idx && idx < data.node_fixed_mask.size()) {
+                data.node_fixed_mask[idx] = 1;
+            }
         } else if (reading_elements) {
             if (line.rfind("REF_NODES", 0) == 0) {
                 reading_elements = false;
                 reading_ref_nodes = true;
+                continue;
+            }
+            if (line.rfind("FIXED_NODES", 0) == 0) {
+                reading_elements = false;
+                reading_fixed_nodes = true;
+                data.node_fixed_mask.assign(data.points.size(), 0);
                 continue;
             }
             size_t elem_idx;

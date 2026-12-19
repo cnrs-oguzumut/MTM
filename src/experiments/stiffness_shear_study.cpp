@@ -374,11 +374,76 @@ StiffnessShearResults runStiffnessShearStudy(const StiffnessShearConfig &config)
             return results;
         }
         points_ref = init_chk.points;
-        DomainInfo domain_size = compute_domain_size(points_ref);
-        domain_dims = DomainDimensions(domain_size.get_width(), domain_size.get_height());
-        offsets = (config.lattice_type == "square")
-            ? std::array<double, 2>{a_0, a_0}
-            : std::array<double, 2>{a_0 / 2.0, (std::sqrt(3.0) / 2.0) * a_0};
+        if (pbc) {
+            if (config.use_rotation) {
+                is_csl_active = true;
+                int m = (config.csl_m == 0 && config.csl_n == 0) ? 1 : config.csl_m;
+                int n = (config.csl_m == 0 && config.csl_n == 0) ? 0 : config.csl_n;
+                if (m == 1 && n == 0 && std::abs(config.rotation_angle) > 0.01) {
+                    auto best_csl = LatticeGenerator::find_closest_csl_angle(config.lattice_type, config.rotation_angle, 80);
+                    m = best_csl.m;
+                    n = best_csl.n;
+                }
+                auto cell_1x1 = LatticeGenerator::generate_csl_lattice(config.lattice_type, m, n, 1, 1, a_0);
+                int kx = config.csl_kx > 0 ? config.csl_kx : 1;
+                int ky = config.csl_ky > 0 ? config.csl_ky : 1;
+                if (kx <= 2 && ky <= 2 && config.nx >= 15 && study_ny >= 15) {
+                    int auto_kx = std::max(1, static_cast<int>(std::round((config.nx * a_0) / cell_1x1.Lx)));
+                    int auto_ky = std::max(1, static_cast<int>(std::round((study_ny * a_0) / cell_1x1.Ly)));
+                    if (auto_kx > kx || auto_ky > ky) {
+                        kx = auto_kx;
+                        ky = auto_ky;
+                    }
+                }
+                auto csl_res = LatticeGenerator::generate_csl_lattice(config.lattice_type, m, n, kx, ky, a_0);
+                domain_dims = DomainDimensions(csl_res.Lx, csl_res.Ly);
+                offsets = {0.0, 0.0};
+                actual_theta_deg = csl_res.theta_deg;
+                actual_m = csl_res.m;
+                actual_n = csl_res.n;
+                actual_sigma = csl_res.sigma;
+            } else {
+                offsets = (config.lattice_type == "square")
+                    ? std::array<double, 2>{a_0, a_0}
+                    : std::array<double, 2>{a_0 / 2.0, (std::sqrt(3.0) / 2.0) * a_0};
+                bool recovered_ref_dims = false;
+                if (!is_periodic_micro) {
+                    const int ref_nx = (init_chk.nx > 0) ? init_chk.nx : config.nx;
+                    const int ref_ny = (init_chk.ny > 0) ? init_chk.ny : study_ny;
+                    auto ref_pts = LatticeGenerator::generate_2d_lattice(ref_nx, ref_ny, a_0, config.lattice_type);
+                    if (ref_pts.size() == points_ref.size()) {
+                        DomainInfo ref_dom = compute_domain_size(ref_pts);
+                        domain_dims = DomainDimensions(ref_dom.get_width(), ref_dom.get_height());
+                        recovered_ref_dims = true;
+                    }
+                } else {
+                    auto [ref_pts, ref_dims] = macro_geom.generateMicrostructureLattice(
+                        config.lattice_type, config.nx, study_ny, a_0, 0.0, config.potential_mode);
+                    if (ref_pts.size() == points_ref.size()) {
+                        domain_dims = ref_dims;
+                        recovered_ref_dims = true;
+                    }
+                }
+                if (!recovered_ref_dims) {
+                    if (std::abs(init_chk.F_ext.determinant()) > 1e-8) {
+                        const Eigen::Matrix2d F_inv = init_chk.F_ext.inverse();
+                        std::vector<Point2D> undef_pts = points_ref;
+                        for (auto &pt : undef_pts) pt.coord = F_inv * pt.coord;
+                        DomainInfo undef_dom = compute_domain_size(undef_pts);
+                        domain_dims = DomainDimensions(undef_dom.get_width(), undef_dom.get_height());
+                    } else {
+                        DomainInfo domain_size = compute_domain_size(points_ref);
+                        domain_dims = DomainDimensions(domain_size.get_width(), domain_size.get_height());
+                    }
+                }
+            }
+        } else {
+            DomainInfo domain_size = compute_domain_size(points_ref);
+            domain_dims = DomainDimensions(domain_size.get_width(), domain_size.get_height());
+            offsets = (config.lattice_type == "square")
+                ? std::array<double, 2>{a_0, a_0}
+                : std::array<double, 2>{a_0 / 2.0, (std::sqrt(3.0) / 2.0) * a_0};
+        }
         if (has_custom_geom && !is_periodic_micro) {
             macro_geom.setPhysicalBoundsFromPoints(points_ref, a_0);
         }
@@ -466,6 +531,27 @@ StiffnessShearResults runStiffnessShearStudy(const StiffnessShearConfig &config)
     } else if (has_custom_geom) {
         macro_geom.buildBoundaryDOFs(points_ref, interior_mapping, full_mapping,
                                      node_bc_role, node_bc_velocity);
+    } else if (has_init_chk && !pbc && init_chk.node_fixed_mask.size() == static_cast<size_t>(total_nodes)) {
+        interior_mapping.clear();
+        full_mapping.clear();
+        interior_mapping.reserve(total_nodes);
+        full_mapping.reserve(total_nodes);
+        node_bc_role.assign(total_nodes, 0);
+        node_bc_velocity.assign(total_nodes, Eigen::Vector2d::Zero());
+        int solver_idx = 0;
+        for (int i = 0; i < total_nodes; ++i) {
+            if (init_chk.node_fixed_mask[static_cast<size_t>(i)] != 0) {
+                full_mapping.emplace_back(i, -1);
+                node_bc_role[i] = 1;
+            } else {
+                interior_mapping.emplace_back(i, solver_idx);
+                full_mapping.emplace_back(i, solver_idx);
+                ++solver_idx;
+            }
+        }
+        std::cout << "  [CHECKPOINT] Restored fixed-node mask: " << interior_mapping.size()
+                  << " free nodes, " << (total_nodes - static_cast<int>(interior_mapping.size()))
+                  << " frozen nodes.\n";
     } else {
         std::tie(interior_mapping, full_mapping) =
             create_dof_mapping_original(points_ref, 0.25 * a_0, pbc);

@@ -71,6 +71,8 @@ public:
         // Optional gb_tangential_shift_a0 line so restart regenerates the exact same atom layout.
         double gb_tangential_shift_a0 = 0.0;
         bool has_gb_tangential_shift = false;
+        // Optional FIXED_NODES section (1 = frozen Dirichlet node, 0 = free), used by Volterra -> Stiffness handoff.
+        std::vector<uint8_t> node_fixed_mask;
     };
 
     static Eigen::Matrix2d alignDeformationGradient(const Eigen::Matrix2d& F, double theta_rad = 0.0);

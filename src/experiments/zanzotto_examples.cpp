@@ -672,13 +672,76 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
         pt.cumulative_plastic_slip = 0.0;
       }
     }
-    DomainInfo init_dom = compute_domain_size(square_points);
-    domain_dims = DomainDimensions(init_dom.get_width(), init_dom.get_height());
-    offsets = (lattice_type == "square")
-        ? std::array<double, 2>{lattice_constant, lattice_constant}
-        : std::array<double, 2>{lattice_constant / 2.0,
-                                (sqrt(3.0) / 2.0) * lattice_constant};
-    theta_rot = 0.0;
+    if (pbc) {
+      if (use_rotation) {
+        int m = (csl_m == 0 && csl_n == 0) ? 1 : csl_m;
+        int n = (csl_m == 0 && csl_n == 0) ? 0 : csl_n;
+        if (m == 1 && n == 0 && std::abs(rotation_angle) > 0.01) {
+          auto best_csl = LatticeGenerator::find_closest_csl_angle(lattice_type, rotation_angle, 80);
+          m = best_csl.m;
+          n = best_csl.n;
+        }
+        auto cell_1x1 = LatticeGenerator::generate_csl_lattice(lattice_type, m, n, 1, 1, lattice_constant);
+        int kx = csl_kx > 0 ? csl_kx : 1;
+        int ky = csl_ky > 0 ? csl_ky : 1;
+        if (kx <= 2 && ky <= 2 && nx >= 15 && ny >= 15) {
+          int auto_kx = std::max(1, static_cast<int>(std::round((nx * lattice_constant) / cell_1x1.Lx)));
+          int auto_ky = std::max(1, static_cast<int>(std::round((ny * lattice_constant) / cell_1x1.Ly)));
+          if (auto_kx > kx || auto_ky > ky) {
+            kx = auto_kx;
+            ky = auto_ky;
+          }
+        }
+        auto csl_res = LatticeGenerator::generate_csl_lattice(lattice_type, m, n, kx, ky, lattice_constant);
+        domain_dims = DomainDimensions(csl_res.Lx, csl_res.Ly);
+        offsets = {0.0, 0.0};
+        theta_rot = csl_res.theta_deg;
+      } else {
+        offsets = (lattice_type == "square")
+            ? std::array<double, 2>{lattice_constant, lattice_constant}
+            : std::array<double, 2>{lattice_constant / 2.0,
+                                    (sqrt(3.0) / 2.0) * lattice_constant};
+        theta_rot = 0.0;
+        bool recovered_ref_dims = false;
+        if (!is_periodic_micro) {
+          const int ref_nx = (init_chk.nx > 0) ? init_chk.nx : nx;
+          const int ref_ny = (init_chk.ny > 0) ? init_chk.ny : ny;
+          auto ref_pts = LatticeGenerator::generate_2d_lattice(ref_nx, ref_ny, lattice_constant, lattice_type);
+          if (ref_pts.size() == square_points.size()) {
+            DomainInfo ref_dom = compute_domain_size(ref_pts);
+            domain_dims = DomainDimensions(ref_dom.get_width(), ref_dom.get_height());
+            recovered_ref_dims = true;
+          }
+        } else {
+          auto [ref_pts, ref_dims] = macro_geom.generateMicrostructureLattice(
+              lattice_type, nx, ny, lattice_constant, 0.0, potential_mode);
+          if (ref_pts.size() == square_points.size()) {
+            domain_dims = ref_dims;
+            recovered_ref_dims = true;
+          }
+        }
+        if (!recovered_ref_dims) {
+          if (std::abs(init_chk.F_ext.determinant()) > 1e-8) {
+            const Eigen::Matrix2d F_inv = init_chk.F_ext.inverse();
+            std::vector<Point2D> undef_pts = square_points;
+            for (auto &pt : undef_pts) pt.coord = F_inv * pt.coord;
+            DomainInfo undef_dom = compute_domain_size(undef_pts);
+            domain_dims = DomainDimensions(undef_dom.get_width(), undef_dom.get_height());
+          } else {
+            DomainInfo init_dom = compute_domain_size(square_points);
+            domain_dims = DomainDimensions(init_dom.get_width(), init_dom.get_height());
+          }
+        }
+      }
+    } else {
+      DomainInfo init_dom = compute_domain_size(square_points);
+      domain_dims = DomainDimensions(init_dom.get_width(), init_dom.get_height());
+      offsets = (lattice_type == "square")
+          ? std::array<double, 2>{lattice_constant, lattice_constant}
+          : std::array<double, 2>{lattice_constant / 2.0,
+                                  (sqrt(3.0) / 2.0) * lattice_constant};
+      theta_rot = 0.0;
+    }
     ConfigurationSaver::setReferenceRotationDeg(theta_rot);
     if (has_custom_geom && !is_periodic_micro) {
       macro_geom.setPhysicalBoundsFromPoints(square_points, optimal_lattice_parameter);
@@ -2403,7 +2466,7 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
     frac_file.flush();
 
     const bool is_initial_loaded_snapshot = is_first_loading_step && (std::abs(alpha) > 1e-12);
-    if (stress_drop_detected || i == 0 || is_initial_loaded_snapshot) {
+    if (!compact_output && (stress_drop_detected || i == 0 || is_initial_loaded_snapshot)) {
       int eq_file_id = caller_id + file_counter;
       file_counter++;
       int pre_file_id = eq_file_id;
@@ -2557,7 +2620,7 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
         AvalancheRecorder::instance().discard();
       }
 
-      bool is_periodic_vtk = (save_vtk_every > 0 && (i + 1) % save_vtk_every == 0);
+      bool is_periodic_vtk = (!compact_output && save_vtk_every > 0 && (i + 1) % save_vtk_every == 0);
       if (is_periodic_vtk) {
         int periodic_file_id = caller_id + file_counter;
         file_counter++;
@@ -2590,7 +2653,7 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
       }
 
       // Elastic step: periodically save single-file checkpoint
-      if (checkpoint_interval > 0 && (i + 1) % checkpoint_interval == 0) {
+      if (!compact_output && checkpoint_interval > 0 && (i + 1) % checkpoint_interval == 0) {
         ConfigurationSaver::CheckpointData chk_periodic;
         chk_periodic.nx = nx; chk_periodic.ny = ny;
         chk_periodic.iteration = (restart_chk != nullptr ? restart_chk->iteration + static_cast<int>(i) + 1 : static_cast<int>(i) + 1);

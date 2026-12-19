@@ -365,7 +365,7 @@ bool parse_cli_options(int argc, char** argv, CLIOptions& opts, std::string& err
       opts.nx = std::atoi(argv[1]);
       opts.ny = std::atoi(argv[2]);
     }
-    if (argc >= 4 && argv[3][0] != '-') {
+    if (argc >= 4 && argv[3][0] != '-' && opts.mode != "volterra" && opts.mode != "shift") {
       opts.mode = argv[3];
     }
     if (argc >= 5 && argv[4][0] != '-') {

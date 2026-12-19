@@ -2180,6 +2180,12 @@ void single_dislocation_cylinder_relaxation(int caller_id, int nx, int ny,
     for (const auto &p : square_points_ref) chk_final.ref_points.push_back(p.coord);
     chk_final.elements = userData.elements;
     chk_final.active_elements = active_elements;
+    chk_final.node_fixed_mask.assign(square_points.size(), 0);
+    for (const auto &entry : full_mapping) {
+      if (entry.first >= 0 && static_cast<size_t>(entry.first) < chk_final.node_fixed_mask.size() && entry.second < 0) {
+        chk_final.node_fixed_mask[static_cast<size_t>(entry.first)] = 1;
+      }
+    }
     ConfigurationSaver::saveCheckpoint("checkpoints/final.chk", chk_final);
     ConfigurationSaver::saveCheckpoint("checkpoints/latest.chk", chk_final);
   }

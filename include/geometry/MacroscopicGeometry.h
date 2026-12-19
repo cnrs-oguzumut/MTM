@@ -465,6 +465,8 @@ struct MacroscopicGeometryConfig {
     Eigen::Vector2d computeAffineOrigin() const;
 
     // Extract the conjugate scalar stress component for logging and avalanche detection
+    double computeBendingMoment(const UserData* userData,
+                                const std::vector<Point2D>& current_points) const;
     double extractPrimaryStress(const Eigen::Matrix2d& stress_tensor,
                                 const std::vector<Point2D>* current_points = nullptr,
                                 double alpha = 0.0,
