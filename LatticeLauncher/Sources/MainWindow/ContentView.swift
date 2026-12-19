@@ -100,6 +100,7 @@ struct ContentView: View {
     @EnvironmentObject var runner: ProcessRunner
     @StateObject private var previewManager = StiffnessStudyManager()
     @StateObject private var workflowRunner = WorkflowRunner()
+    @StateObject private var batchSweepRunner = BatchSweepRunner()
     @State private var workflowScheme: WorkflowScheme = SchemeTemplates.pbcSimpleShear()
     @State private var appTab: AppNavigationTab = .workflow
     @AppStorage("appAppearance") private var appAppearanceRaw: String = AppAppearancePreference.system.rawValue
@@ -476,17 +477,10 @@ struct ContentView: View {
                     }
                 )
             } else if appTab == .batchSweep {
-                VStack(spacing: 12) {
-                    Image(systemName: "square.grid.3x3.topright.filled")
-                        .font(.system(size: 40))
-                        .foregroundColor(AppTheme.accent)
-                    Text("Batch Parameter Sweep")
-                        .font(.title2.bold())
-                    Text("Sweep engine & analytics dashboard loading in Phase 4.")
-                        .foregroundColor(AppTheme.textSecondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(AppTheme.windowBackground)
+                BatchSweepView(
+                    scheme: $workflowScheme,
+                    sweepRunner: batchSweepRunner
+                )
             } else if appTab == .acousticStudy {
                 AcousticStudyView()
             } else if appTab == .stiffnessStudy {
