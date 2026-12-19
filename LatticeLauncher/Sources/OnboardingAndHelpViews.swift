@@ -411,6 +411,8 @@ public enum SampleExperimentPreset: String, CaseIterable, Identifiable {
 // MARK: - Documentation Center Topics
 public enum DocumentationTopic: String, CaseIterable, Identifiable {
     case quickStart = "quick_start"
+    case workflowSchemes = "workflow_schemes"
+    case batchSweeps = "batch_sweeps"
     case installingDislocations = "installing_dislocations"
     case grainBoundariesCSL = "grain_boundaries_csl"
     case boundaryConditionsIndenter = "bcs_and_indenter"
@@ -427,18 +429,22 @@ public enum DocumentationTopic: String, CaseIterable, Identifiable {
     
     public var title: String {
         switch self {
-        case .quickStart: return "1. Quick Start & 3-Step Workflow"
-        case .installingDislocations: return "2. Installing Edge Dislocations (2M Periodic & Volterra)"
-        case .grainBoundariesCSL: return "3. Bicrystals, Voronoi & CSL Rationalizer"
-        case .boundaryConditionsIndenter: return "4. Two-Stage Boundary Conditions & Nanoindenter"
-        case .acousticAndStiffness: return "5. Acoustic Tensor & Stiffness Spectrum K(α)"
-        case .parameterGlossary: return "6. Glossary of Physical Symbols & Parameters"
+        case .quickStart: return "1. Quick Start & Overview"
+        case .workflowSchemes: return "2. Chained Workflow Schemes (.mtmscheme.json)"
+        case .batchSweeps: return "3. Batch Parameter Sweeps (1,000+ Runs)"
+        case .installingDislocations: return "4. Installing Edge Dislocations (2M Periodic & Volterra)"
+        case .grainBoundariesCSL: return "5. Bicrystals, Voronoi & CSL Rationalizer"
+        case .boundaryConditionsIndenter: return "6. Stage Handoff, Mechanics BCs & Nanoindenter"
+        case .acousticAndStiffness: return "7. Acoustic Tensor & Stiffness Spectrum K(α)"
+        case .parameterGlossary: return "8. Glossary of Physical Symbols & Parameters"
         }
     }
     
     public var icon: String {
         switch self {
         case .quickStart: return "sparkles"
+        case .workflowSchemes: return "flowchart"
+        case .batchSweeps: return "square.grid.3x3.topright.filled"
         case .installingDislocations: return "arrow.left.and.right.square"
         case .grainBoundariesCSL: return "square.split.diagonal.2x2"
         case .boundaryConditionsIndenter: return "slider.horizontal.below.square.and.square.filled"
@@ -766,7 +772,7 @@ public struct DocumentationCenterSheet: View {
             HStack(spacing: 12) {
                 Image(systemName: "book.closed.fill")
                     .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(Color(red: 0.31, green: 0.85, blue: 0.78))
+                    .foregroundColor(AppTheme.accent)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Lattice Launcher Documentation & Physics Reference")
                         .font(.system(size: 16, weight: .bold))
@@ -966,8 +972,62 @@ public struct DocumentationCenterSheet: View {
                 ]
             )
             
+        case .workflowSchemes:
+            docSectionHeader("Chained Workflow Schemes (.mtmscheme.json)", subtitle: "Order arbitrary mechanical operations passing each stage's final state into the next")
+            docCard(
+                title: "Building a Multi-Step Scheme",
+                lines: [
+                    "• Use the left Scheme Outline in the Workflow tab (⌘1) to define your Initial Specimen and chain any sequence of operations: Equilibrate / Relax, Strain Load, Stress / Force Control, Nanoindentation, Volterra / Peierls, Geometry Surgery, Stiffness Eigenmodes, or Acoustic Stability.",
+                    "• Drag rows to reorder operations, toggle checkboxes to temporarily skip stages, or right-click any stage to 'Run from Here' using the previous stage's checkpoints/final.chk.",
+                    "• Click Templates in the toolbar for ready-made protocols (Cyclic Bauschinger, Bicrystal Relax → Shear → Eigenmodes, Nanoindentation Load → Scratch → Unload, Crack-Tip K-Field, Pre-Strained Notch Tension).",
+                    "• Save and load entire reproducible experiments as portable .mtmscheme.json files (⌘S / ⌘O)."
+                ]
+            )
+            docCard(
+                title: "Stitched Results & Cross-Stage Snapshots",
+                lines: [
+                    "• The Combined Results view stitches energy_stress_log.csv across all stages against cumulative loading path Σ|Δα|, marking stage transitions with vertical dashed boundaries.",
+                    "• Switch to VTK Snapshots inside Combined Results to browse frames across every stage, or export the stitched curve as CSV."
+                ]
+            )
+
+        case .batchSweeps:
+            docSectionHeader("Batch Parameter Sweeps (1,000+ Runs)", subtitle: "Parallel parameter exploration with shared-prefix caching and crash-safe resume")
+            docCard(
+                title: "Configuring Sweeps & Compute Budgeting",
+                lines: [
+                    "• Switch to the Batch Sweep tab (⌘2) to sweep any active Workflow Scheme across seeds, box sizes (Nx/Ny), bulk modulus K, Zanzotto β, misorientation angles, grain counts, or stage amplitudes/noise/depth.",
+                    "• Choose Cartesian Grid for structured parameter studies or Latin Hypercube (LHS) for high-dimensional space-filling sampling (up to 10,000 runs).",
+                    "• Set Workers × OMP / Worker within your logical core count to avoid oversubscription. Enable 'Cache Shared Prefix Stages' so invariant leading stages (e.g. GB relaxation) run once under _shared_prefix/ and are reused by every job."
+                ]
+            )
+            docCard(
+                title: "Crash-Safe Manifests & Analytics Dashboard",
+                lines: [
+                    "• Each completed or failed run appends one lightweight JSONL record to sweep_manifest.jsonl and periodically updates sweep_summary.csv atomically.",
+                    "• Pause anytime or click 'Resume Folder…' after an interruption to finish only pending/failed runs. Analyze results live with 1D Scaling (scatter + mean ± 1σ), Histogram / log-scale CCDF, 2D Heatmaps, and on-demand multi-run Curve Overlays."
+                ]
+            )
+
         case .boundaryConditionsIndenter:
-            docSectionHeader("Two-Stage Boundary Conditions & Nanoindenter", subtitle: "Decoupling Stage 1 equilibrium relaxation (α = 0) from Stage 2 mechanical loading (α > 0)")
+            docSectionHeader("Stage Handoff, Mechanics BCs & Nanoindenter", subtitle: "Controlling reference frames, plastic memory, and the expanded BC library")
+            docCard(
+                title: "Stage Handoff Policies",
+                lines: [
+                    "• Continue from Previous Checkpoint: passes the upstream stage's checkpoints/final.chk via --init-from-checkpoint.",
+                    "• Re-anchor Reference X₀ to Deformed State: treats the incoming equilibrium geometry as the new unloaded reference for incremental loads.",
+                    "• Reset Plastic Memory: clears accumulated triangle plastic slip (turn OFF for cyclic Bauschinger hysteresis and residual-stress studies)."
+                ]
+            )
+            docCard(
+                title: "New Mechanics BCs & Indenter Ramps",
+                lines: [
+                    "• Pure Bending (bending): applies linear bending curvature across outer-perimeter grips.",
+                    "• LEFM Crack-Tip K-Field (k_field_mode1 / k_field_mode2): drives asymptotic Mode I / Mode II displacement fields on the perimeter.",
+                    "• Combined Shear + Normal Confinement (combined_shear_normal): couples shear loading with prescribed normal_ratio.",
+                    "• Indenter Load / Scratch / Unload: ramps depth linearly from start_depth_a0 to end_depth_a0 while optionally translating laterally by lateral_stroke_a0."
+                ]
+            )
             docCard(
                 title: "Why Two Stages? (Stage 1 Relax → Stage 2 Load)",
                 lines: [
@@ -1027,17 +1087,17 @@ public struct DocumentationCenterSheet: View {
         VStack(alignment: .leading, spacing: 7) {
             Text(title)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundColor(Color(red: 0.31, green: 0.85, blue: 0.78))
+                .foregroundColor(AppTheme.accent)
             ForEach(lines, id: \.self) { line in
                 Text(line)
                     .font(.system(size: 12))
-                    .foregroundColor(.primary.opacity(0.92))
+                    .foregroundColor(AppTheme.textPrimary.opacity(0.92))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(BlueHour.midnight.opacity(0.60), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(BlueHour.border, lineWidth: 1))
+        .background(AppTheme.cardSurface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AppTheme.border, lineWidth: 1))
     }
 }
