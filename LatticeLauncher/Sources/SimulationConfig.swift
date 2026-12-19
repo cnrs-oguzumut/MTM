@@ -1,7 +1,7 @@
 import Foundation
 import Combine
 
-public enum PreconditionerType: String, CaseIterable, Identifiable {
+public enum PreconditionerType: String, CaseIterable, Codable, Identifiable {
     case stiffness = "stiffness"
     case none = "none"
     case laplacian = "laplacian"
@@ -36,7 +36,7 @@ public enum LoadingMode: String, CaseIterable, Identifiable {
 }
 
 /// Volterra cylinder load loop: shear the frozen ring step by step (`--cyl-load=`)
-public enum CylinderLoadMode: String, CaseIterable, Identifiable {
+public enum CylinderLoadMode: String, CaseIterable, Codable, Identifiable {
     case none = "none"
     case strain = "strain"
     case stress = "stress"
@@ -51,7 +51,7 @@ public enum CylinderLoadMode: String, CaseIterable, Identifiable {
     }
 }
 
-public enum EigenSolverType: String, CaseIterable, Identifiable {
+public enum EigenSolverType: String, CaseIterable, Codable, Identifiable {
     case fast = "fast"
     case legacy = "legacy"
     
@@ -64,7 +64,7 @@ public enum EigenSolverType: String, CaseIterable, Identifiable {
     }
 }
 
-public enum PotentialMode: Int, CaseIterable, Identifiable {
+public enum PotentialMode: Int, CaseIterable, Codable, Identifiable {
     case zanzotto = 3
     case ljV2 = 1
     case ljV3 = 2
@@ -91,7 +91,7 @@ public enum PotentialMode: Int, CaseIterable, Identifiable {
 
 public typealias AcousticPotentialMode = PotentialMode
 
-public enum LatticeSymmetry: String, CaseIterable, Identifiable {
+public enum LatticeSymmetry: String, CaseIterable, Codable, Identifiable {
     case square = "square"
     case triangular = "triangular"
     

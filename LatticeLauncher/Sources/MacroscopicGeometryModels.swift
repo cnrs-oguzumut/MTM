@@ -229,6 +229,7 @@ public struct BoundaryZoneRuleModel: Codable, Equatable, Identifiable {
     public var lock_x: Bool = true
     public var lock_y: Bool = true
     public var affine_mode: String = "simple_shear_x"
+    public var normal_ratio: Double = 0.0
     // Dead-load traction (kind == .traction): "cartesian" uses (tx, ty); "radial_outward" /
     // "radial_inward" / "circumferential_shear" are unit normal / tangential tractions. α is the nominal stress.
     public var traction_mode: String = "cartesian"
@@ -238,7 +239,7 @@ public struct BoundaryZoneRuleModel: Codable, Equatable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, region, kind, enabled, thickness_a0
         case box_x_min, box_y_min, box_x_max, box_y_max
-        case ux, uy, lock_x, lock_y, affine_mode
+        case ux, uy, lock_x, lock_y, affine_mode, normal_ratio
         case traction_mode, tx, ty
     }
 
@@ -263,6 +264,7 @@ public struct BoundaryZoneRuleModel: Codable, Equatable, Identifiable {
         lock_x: Bool = true,
         lock_y: Bool = true,
         affine_mode: String = "simple_shear_x",
+        normal_ratio: Double = 0.0,
         traction_mode: String = "cartesian",
         tx: Double = 0.0,
         ty: Double = 1.0
@@ -289,6 +291,7 @@ public struct BoundaryZoneRuleModel: Codable, Equatable, Identifiable {
             self.lock_y = lock_y
         }
         self.affine_mode = affine_mode
+        self.normal_ratio = normal_ratio
         self.traction_mode = traction_mode
         self.tx = tx
         self.ty = ty
@@ -310,6 +313,7 @@ public struct BoundaryZoneRuleModel: Codable, Equatable, Identifiable {
         self.lock_x = try c.decodeIfPresent(Bool.self, forKey: .lock_x) ?? (self.kind != .rollerX)
         self.lock_y = try c.decodeIfPresent(Bool.self, forKey: .lock_y) ?? (self.kind != .rollerY)
         self.affine_mode = try c.decodeIfPresent(String.self, forKey: .affine_mode) ?? "simple_shear_x"
+        self.normal_ratio = try c.decodeIfPresent(Double.self, forKey: .normal_ratio) ?? 0.0
         self.traction_mode = try c.decodeIfPresent(String.self, forKey: .traction_mode) ?? "cartesian"
         self.tx = try c.decodeIfPresent(Double.self, forKey: .tx) ?? 0.0
         self.ty = try c.decodeIfPresent(Double.self, forKey: .ty) ?? 1.0
@@ -361,6 +365,9 @@ public struct IndenterConfigModel: Codable, Equatable {
     public var cushion_offset_a0: Double = 0.20
     public var penalty_stiffness: Double = 100.0
     public var wedge_half_angle_deg: Double = 70.3
+    public var use_depth_ramp: Bool = false
+    public var start_depth_a0: Double = 0.0
+    public var lateral_stroke_a0: Double = 0.0
     
     public init(
         enabled: Bool = false,
@@ -372,7 +379,10 @@ public struct IndenterConfigModel: Codable, Equatable {
         cushion_subsurface: Bool = true,
         cushion_offset_a0: Double = 0.20,
         penalty_stiffness: Double = 100.0,
-        wedge_half_angle_deg: Double = 70.3
+        wedge_half_angle_deg: Double = 70.3,
+        use_depth_ramp: Bool = false,
+        start_depth_a0: Double = 0.0,
+        lateral_stroke_a0: Double = 0.0
     ) {
         self.enabled = enabled
         self.shape = shape
@@ -384,6 +394,32 @@ public struct IndenterConfigModel: Codable, Equatable {
         self.cushion_offset_a0 = cushion_offset_a0
         self.penalty_stiffness = penalty_stiffness
         self.wedge_half_angle_deg = wedge_half_angle_deg
+        self.use_depth_ramp = use_depth_ramp
+        self.start_depth_a0 = start_depth_a0
+        self.lateral_stroke_a0 = lateral_stroke_a0
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled, shape, contact_mode, cx, radius_a0, max_depth_a0
+        case cushion_subsurface, cushion_offset_a0, penalty_stiffness, wedge_half_angle_deg
+        case use_depth_ramp, start_depth_a0, lateral_stroke_a0
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.shape = try c.decodeIfPresent(IndenterShapeModel.self, forKey: .shape) ?? .cylinder
+        self.contact_mode = try c.decodeIfPresent(IndenterContactModeModel.self, forKey: .contact_mode) ?? .kinematic
+        self.cx = try c.decodeIfPresent(Double.self, forKey: .cx) ?? 0.50
+        self.radius_a0 = try c.decodeIfPresent(Double.self, forKey: .radius_a0) ?? 25.0
+        self.max_depth_a0 = try c.decodeIfPresent(Double.self, forKey: .max_depth_a0) ?? 5.0
+        self.cushion_subsurface = try c.decodeIfPresent(Bool.self, forKey: .cushion_subsurface) ?? true
+        self.cushion_offset_a0 = try c.decodeIfPresent(Double.self, forKey: .cushion_offset_a0) ?? 0.20
+        self.penalty_stiffness = try c.decodeIfPresent(Double.self, forKey: .penalty_stiffness) ?? 100.0
+        self.wedge_half_angle_deg = try c.decodeIfPresent(Double.self, forKey: .wedge_half_angle_deg) ?? 70.3
+        self.use_depth_ramp = try c.decodeIfPresent(Bool.self, forKey: .use_depth_ramp) ?? false
+        self.start_depth_a0 = try c.decodeIfPresent(Double.self, forKey: .start_depth_a0) ?? 0.0
+        self.lateral_stroke_a0 = try c.decodeIfPresent(Double.self, forKey: .lateral_stroke_a0) ?? 0.0
     }
 }
 

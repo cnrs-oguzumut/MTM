@@ -11,47 +11,47 @@ import AppKit
 // 6. Ice       #D2E0ED           (RGB: 210, 224, 237)
 
 public enum BlueHour {
-    // Core 6-swatch palette
-    public static let abyss    = Color(red: 13.0 / 255.0,  green: 22.0 / 255.0,  blue: 35.0 / 255.0)  // #0D1623
-    public static let midnight = Color(red: 29.0 / 255.0,  green: 41.0 / 255.0,  blue: 62.0 / 255.0)  // #1D293E
-    public static let slate    = Color(red: 49.0 / 255.0,  green: 67.0 / 255.0,  blue: 95.0 / 255.0)  // #31435F
-    public static let steel    = Color(red: 88.0 / 255.0,  green: 108.0 / 255.0, blue: 137.0 / 255.0) // #586C89
-    public static let mist     = Color(red: 151.0 / 255.0, green: 168.0 / 255.0, blue: 192.0 / 255.0) // #97A8C0
-    public static let ice      = Color(red: 210.0 / 255.0, green: 224.0 / 255.0, blue: 237.0 / 255.0) // #D2E0ED
+    // Dynamic Light/Dark adaptive palette forwarded from AppTheme so all legacy & new views adapt automatically
+    public static let abyss    = AppTheme.windowBackground
+    public static let midnight = AppTheme.controlSurface
+    public static let slate    = AppTheme.elevatedSurface
+    public static let steel    = AppTheme.textSecondary
+    public static let mist     = AppTheme.textSecondary
+    public static let ice      = AppTheme.textPrimary
 
-    // Semantic surface & UI tokens derived from the Blue Hour swatches
-    public static let windowBackground  = abyss                                                       // #0D1623
-    public static let canvasBackground  = Color(red: 10.0 / 255.0, green: 17.0 / 255.0, blue: 28.0 / 255.0) // #0A111C
-    public static let sidebarBackground = Color(red: 19.0 / 255.0, green: 29.0 / 255.0, blue: 46.0 / 255.0) // #131D2E
-    public static let controlSurface    = midnight                                                    // #1D293E
-    public static let cardSurface       = Color(red: 34.0 / 255.0, green: 48.0 / 255.0, blue: 72.0 / 255.0) // #223048
-    public static let elevatedSurface   = slate                                                       // #31435F
-    public static let pillSurface       = slate.opacity(0.65)
-    public static let border            = steel.opacity(0.45)
-    public static let accent            = steel                                                       // #586C89
-    public static let brightAccent      = mist                                                        // #97A8C0
-    public static let textPrimary       = ice                                                         // #D2E0ED
-    public static let textSecondary     = mist                                                        // #97A8C0
+    // Semantic surface & UI tokens
+    public static let windowBackground  = AppTheme.windowBackground
+    public static let canvasBackground  = AppTheme.canvasBackground
+    public static let sidebarBackground = AppTheme.sidebarBackground
+    public static let controlSurface    = AppTheme.controlSurface
+    public static let cardSurface       = AppTheme.cardSurface
+    public static let elevatedSurface   = AppTheme.elevatedSurface
+    public static let pillSurface       = AppTheme.elevatedSurface.opacity(0.65)
+    public static let border            = AppTheme.border
+    public static let accent            = AppTheme.accent
+    public static let brightAccent      = AppTheme.textSecondary
+    public static let textPrimary       = AppTheme.textPrimary
+    public static let textSecondary     = AppTheme.textSecondary
 
-    // High-contrast interactive state tokens (eliminates low-contrast Dark Aqua grey pills)
-    public static let activeAccent      = Color(red: 0.13, green: 0.76, blue: 0.68)                   // #21C2AD vibrant teal-cyan
-    public static let tabTrack          = Color(red: 9.0 / 255.0, green: 15.0 / 255.0, blue: 25.0 / 255.0) // #090F19 recessed well
-    public static let activeTabFill     = Color(red: 0.10, green: 0.50, blue: 0.45)                   // #1A8073 illuminated teal fill
-    public static let activeTabBorder   = Color(red: 0.37, green: 0.92, blue: 0.83)                   // #5EEAD4 crisp luminous border
+    // High-contrast interactive state tokens
+    public static let activeAccent      = AppTheme.accent
+    public static let tabTrack          = AppTheme.tabTrack
+    public static let activeTabFill     = Color(red: 0.08, green: 0.50, blue: 0.46)
+    public static let activeTabBorder   = Color(red: 0.25, green: 0.80, blue: 0.72)
 
-    // Semantic metric tab fills & borders (>= 5:1 white text contrast)
-    public static let stressTabFill     = Color(red: 0.13, green: 0.39, blue: 0.82)                   // #2163D1 cobalt-sky
-    public static let stressTabBorder   = Color(red: 0.45, green: 0.73, blue: 1.00)                   // #73BAFF
-    public static let energyTabFill     = Color(red: 0.43, green: 0.22, blue: 0.78)                   // #6E38C7 royal violet
-    public static let energyTabBorder   = Color(red: 0.74, green: 0.58, blue: 1.00)                   // #BD94FF
-    public static let eigenTabFill      = Color(red: 0.06, green: 0.48, blue: 0.45)                   // #0F7A73 deep teal
-    public static let eigenTabBorder    = Color(red: 0.35, green: 0.92, blue: 0.84)                   // #59EBD6
-    public static let gbTabFill         = Color(red: 0.09, green: 0.50, blue: 0.27)                   // #178045 rich emerald
-    public static let gbTabBorder       = Color(red: 0.43, green: 0.91, blue: 0.61)                   // #6EE89C
+    // Semantic metric tab fills & borders (>= 4.5:1 white text contrast)
+    public static let stressTabFill     = Color(red: 0.13, green: 0.39, blue: 0.82)
+    public static let stressTabBorder   = Color(red: 0.45, green: 0.73, blue: 1.00)
+    public static let energyTabFill     = Color(red: 0.43, green: 0.22, blue: 0.78)
+    public static let energyTabBorder   = Color(red: 0.74, green: 0.58, blue: 1.00)
+    public static let eigenTabFill      = Color(red: 0.06, green: 0.48, blue: 0.45)
+    public static let eigenTabBorder    = Color(red: 0.35, green: 0.92, blue: 0.84)
+    public static let gbTabFill         = Color(red: 0.09, green: 0.50, blue: 0.27)
+    public static let gbTabBorder       = Color(red: 0.43, green: 0.91, blue: 0.61)
 
     // NSColor counterparts for AppKit window configuration
-    public static let nsAbyss = NSColor(srgbRed: 13.0 / 255.0, green: 22.0 / 255.0, blue: 35.0 / 255.0, alpha: 1.0)
-    public static let nsMidnight = NSColor(srgbRed: 29.0 / 255.0, green: 41.0 / 255.0, blue: 62.0 / 255.0, alpha: 1.0)
+    public static let nsAbyss = AppTheme.nsWindowBackground
+    public static let nsMidnight = AppTheme.nsControlSurface
 }
 
 // MARK: - High-Contrast Segmented Picker & Toggle Chip Controls

@@ -5,10 +5,15 @@ import AppKit
 struct LatticeLauncherApp: App {
     @StateObject private var config = SimulationConfig()
     @StateObject private var runner = ProcessRunner()
+    @AppStorage("appAppearance") private var appAppearanceRaw: String = AppAppearancePreference.system.rawValue
+
+    private var appAppearance: AppAppearancePreference {
+        AppAppearancePreference(rawValue: appAppearanceRaw) ?? .system
+    }
     
     init() {
-        // Apply dark appearance matching the Blue Hour palette
-        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        let raw = UserDefaults.standard.string(forKey: "appAppearance") ?? AppAppearancePreference.system.rawValue
+        AppAppearancePreference.apply(AppAppearancePreference(rawValue: raw) ?? .system)
         
         // Set Dock icon dynamically
         if let iconPath = Bundle.main.path(forResource: "AppIcon", ofType: "icns"),
@@ -22,11 +27,14 @@ struct LatticeLauncherApp: App {
             ContentView(config: config)
                 .environmentObject(runner)
                 .environment(\.locale, Locale(identifier: "en_US_POSIX"))
-                .preferredColorScheme(.dark)
-                .tint(BlueHour.activeAccent)
+                .preferredColorScheme(appAppearance.colorScheme)
+                .tint(AppTheme.accent)
                 .groupBoxStyle(BlueHourGroupBoxStyle())
-                .background(BlueHour.windowBackground)
-                .frame(minWidth: 1120, idealWidth: 1280, minHeight: 740, idealHeight: 840)
+                .background(AppTheme.windowBackground)
+                .frame(minWidth: 1180, idealWidth: 1440, minHeight: 760, idealHeight: 900)
+                .onChange(of: appAppearanceRaw) { _ in
+                    AppAppearancePreference.apply(appAppearance)
+                }
         }
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified)
@@ -98,6 +106,17 @@ struct LatticeLauncherApp: App {
                 
                 Divider()
                 
+                Menu("Appearance") {
+                    ForEach(AppAppearancePreference.allCases) { pref in
+                        Button {
+                            appAppearanceRaw = pref.rawValue
+                            AppAppearancePreference.apply(pref)
+                        } label: {
+                            Label(pref.title, systemImage: appAppearance == pref ? "checkmark" : pref.icon)
+                        }
+                    }
+                }
+                Divider()
                 Button("Show / Hide Console") {
                     NotificationCenter.default.post(name: .toggleConsoleDrawer, object: nil)
                 }
