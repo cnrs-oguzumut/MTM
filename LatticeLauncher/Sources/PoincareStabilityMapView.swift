@@ -36,6 +36,16 @@ public struct PoincareStabilityMapView: View {
         let b = energyBounds
         return max(0, b.totalCount - b.keptCount)
     }
+    private var stabilityWindowSubtitle: String {
+        var parts: [String] = []
+        if manager.stabilityMaskOnlyStable { parts.append("det Q ≥ 0") }
+        if manager.useCustomStabilityRange {
+            parts.append("Custom")
+        } else if manager.stabilityLowerPercentile > 0.01 || manager.stabilityUpperPercentile < 99.99 {
+            parts.append(String(format: "P%.0f–P%.0f", manager.stabilityLowerPercentile, manager.stabilityUpperPercentile))
+        }
+        return parts.joined(separator: ", ")
+    }
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -302,18 +312,21 @@ public struct PoincareStabilityMapView: View {
         .background(AppTheme.controlSurface.opacity(0.95))
     }
 
-    // MARK: - Mask / Scale Popover (NaN Thresholding & Custom Colormap Range)
+    // MARK: - Mask / Scale Popover (Percentile-Wise NaN Filtering & Custom Colormap Range)
 
     private var maskAndScalePopover: some View {
         let isStability = (manager.colorField == .acousticStability)
         let sBounds = stabilityBounds
         let eBounds = energyBounds
+        let activeLo = isStability ? sBounds.min : eBounds.min
+        let activeHi = isStability ? sBounds.max : eBounds.max
+        let useExact = isStability ? manager.useCustomStabilityRange : manager.useCustomEnergyRange
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "line.3.horizontal.decrease.circle.fill")
                     .foregroundColor(AppTheme.accent)
-                Text(isStability ? "Stability Mask & Scale (det Q)" : "Energy Mask & Scale (ΔΦ)")
+                Text(isStability ? "Stability Filter & Scale (det Q)" : "Energy Filter & Scale (ΔΦ)")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundColor(AppTheme.textPrimary)
                 Spacer()
@@ -326,141 +339,117 @@ public struct PoincareStabilityMapView: View {
             .labelsHidden()
             .pickerStyle(.segmented)
             .controlSize(.small)
-            .help("Hide out-of-range values as transparent NaN holes or clamp them to the edge of the colormap.")
+            .help("Hide values outside the percentile window as transparent NaN holes or clamp them to the edge of the colormap.")
 
             Divider()
 
+            if !useExact {
+                let pMinBinding = isStability ? $manager.stabilityLowerPercentile : $manager.energyLowerPercentile
+                let pMaxBinding = isStability ? $manager.stabilityUpperPercentile : $manager.energyUpperPercentile
+                let pMinVal = pMinBinding.wrappedValue
+                let pMaxVal = pMaxBinding.wrappedValue
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("P_min (Low Tail):")
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        Text(String(format: "%.1f%% · < %@", pMinVal, DoubleField.formatDecimal(activeLo)))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundColor(AppTheme.accent)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { pMinBinding.wrappedValue },
+                            set: { v in
+                                pMinBinding.wrappedValue = min(v, max(0.0, pMaxBinding.wrappedValue - 0.5))
+                            }
+                        ),
+                        in: 0.0...99.0,
+                        step: 0.5
+                    )
+                    .controlSize(.small)
+                    HStack(spacing: 4) {
+                        ForEach([0.0, 1.0, 5.0, 10.0, 25.0, 50.0], id: \.self) { p in
+                            Button(String(format: "%.0f%%", p)) {
+                                pMinBinding.wrappedValue = min(p, max(0.0, pMaxBinding.wrappedValue - 0.5))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("P_max (High Tail):")
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        Text(String(format: "%.1f%% · > %@", pMaxVal, DoubleField.formatDecimal(activeHi)))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.orange)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { pMaxBinding.wrappedValue },
+                            set: { v in
+                                pMaxBinding.wrappedValue = max(v, min(100.0, pMinBinding.wrappedValue + 0.5))
+                            }
+                        ),
+                        in: 1.0...100.0,
+                        step: 0.5
+                    )
+                    .controlSize(.small)
+                    HStack(spacing: 4) {
+                        ForEach([100.0, 99.0, 95.0, 90.0, 80.0, 65.0], id: \.self) { p in
+                            Button(String(format: "%.0f%%", p)) {
+                                pMaxBinding.wrappedValue = max(p, min(100.0, pMinBinding.wrappedValue + 0.5))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+            }
+
             if isStability {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Toggle("Mask > Max Threshold", isOn: $manager.stabilityMaskAboveEnabled)
-                            .toggleStyle(.checkbox)
-                            .controlSize(.small)
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        DoubleField(title: "200", value: $manager.stabilityMaskAboveValue, width: 78)
-                            .controlSize(.small)
-                            .font(.system(size: 11, design: .monospaced))
-                    }
-                    HStack(spacing: 4) {
-                        ForEach([0.0, 10.0, 50.0, 200.0, 1000.0], id: \.self) { v in
-                            Button(DoubleField.formatDecimal(v)) {
-                                manager.stabilityMaskAboveValue = v
-                                manager.stabilityMaskAboveEnabled = true
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Toggle("Mask < Min Threshold", isOn: $manager.stabilityMaskBelowEnabled)
-                            .toggleStyle(.checkbox)
-                            .controlSize(.small)
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        DoubleField(title: "-200", value: $manager.stabilityMaskBelowValue, width: 78)
-                            .controlSize(.small)
-                            .font(.system(size: 11, design: .monospaced))
-                    }
-                    HStack(spacing: 4) {
-                        ForEach([0.0, -10.0, -50.0, -200.0, -1000.0], id: \.self) { v in
-                            Button(DoubleField.formatDecimal(v)) {
-                                manager.stabilityMaskBelowValue = v
-                                manager.stabilityMaskBelowEnabled = true
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                        }
-                    }
-                }
-
-                Divider()
+                Toggle("Stable Region Only (mask det Q < 0 → NaN)", isOn: $manager.stabilityMaskOnlyStable)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.caption)
 
                 Toggle("Log Stability Scale (asinh)", isOn: $manager.useLogStabilityScale)
                     .toggleStyle(.checkbox)
                     .controlSize(.small)
                     .font(.caption)
+            }
 
-                Toggle("Custom Color Range", isOn: $manager.useCustomStabilityRange)
-                    .toggleStyle(.checkbox)
+            Divider()
+
+            Toggle("Use Exact Value Cutoffs", isOn: isStability ? $manager.useCustomStabilityRange : $manager.useCustomEnergyRange)
+                .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .font(.caption.weight(.semibold))
+
+            if useExact {
+                HStack(spacing: 8) {
+                    Text("Min:").font(.caption)
+                    DoubleField(
+                        title: isStability ? "-100" : "0",
+                        value: isStability ? $manager.customStabilityMin : $manager.customEnergyMin,
+                        width: 88
+                    )
                     .controlSize(.small)
-                    .font(.caption.weight(.semibold))
-
-                if manager.useCustomStabilityRange {
-                    HStack(spacing: 8) {
-                        Text("Min:").font(.caption)
-                        DoubleField(title: "-100", value: $manager.customStabilityMin, width: 82)
-                            .controlSize(.small)
-                            .font(.system(size: 11, design: .monospaced))
-                        Spacer()
-                        Text("Max:").font(.caption)
-                        DoubleField(title: "100", value: $manager.customStabilityMax, width: 82)
-                            .controlSize(.small)
-                            .font(.system(size: 11, design: .monospaced))
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Toggle("Mask > Max Threshold", isOn: $manager.useCustomEnergyRange)
-                            .toggleStyle(.checkbox)
-                            .controlSize(.small)
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        DoubleField(title: "10", value: $manager.customEnergyMax, width: 78)
-                            .controlSize(.small)
-                            .font(.system(size: 11, design: .monospaced))
-                    }
-                    HStack(spacing: 4) {
-                        ForEach([0.5, 1.0, 5.0, 20.0], id: \.self) { v in
-                            Button(DoubleField.formatDecimal(v)) {
-                                manager.customEnergyMax = v
-                                manager.useCustomEnergyRange = true
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Toggle("Mask < Min Threshold", isOn: $manager.energyMaskBelowEnabled)
-                            .toggleStyle(.checkbox)
-                            .controlSize(.small)
-                            .font(.caption.weight(.semibold))
-                        Spacer()
-                        DoubleField(title: "0", value: $manager.energyMaskBelowValue, width: 78)
-                            .controlSize(.small)
-                            .font(.system(size: 11, design: .monospaced))
-                    }
-                    HStack(spacing: 4) {
-                        ForEach([0.0, 0.1, 0.5], id: \.self) { v in
-                            Button(DoubleField.formatDecimal(v)) {
-                                manager.energyMaskBelowValue = v
-                                manager.energyMaskBelowEnabled = true
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                        }
-                    }
-                }
-
-                if manager.useCustomEnergyRange {
-                    HStack(spacing: 8) {
-                        Text("Min:").font(.caption)
-                        DoubleField(title: "0", value: $manager.customEnergyMin, width: 82)
-                            .controlSize(.small)
-                            .font(.system(size: 11, design: .monospaced))
-                        Spacer()
-                        Text("Max:").font(.caption)
-                        DoubleField(title: "10", value: $manager.customEnergyMax, width: 82)
-                            .controlSize(.small)
-                            .font(.system(size: 11, design: .monospaced))
-                    }
+                    .font(.system(size: 11, design: .monospaced))
+                    Spacer()
+                    Text("Max:").font(.caption)
+                    DoubleField(
+                        title: isStability ? "100" : "10",
+                        value: isStability ? $manager.customStabilityMax : $manager.customEnergyMax,
+                        width: 88
+                    )
+                    .controlSize(.small)
+                    .font(.system(size: 11, design: .monospaced))
                 }
             }
 
@@ -486,7 +475,7 @@ public struct PoincareStabilityMapView: View {
             }
         }
         .padding(12)
-        .frame(width: 332)
+        .frame(width: 340)
         .background(AppTheme.windowBackground)
     }
 
@@ -584,9 +573,11 @@ public struct PoincareStabilityMapView: View {
 
                 // Top-left floating hover HUD (never shifts layout)
                 if let pt = hoveredPoint {
+                    let sB = stabilityBounds
+                    let eB = energyBounds
                     let isMasked = (manager.colorField == .acousticStability)
-                        ? manager.isStabilityMaskedToNaN(pt.min_detAc)
-                        : manager.isEnergyMaskedToNaN(pt.energy, maxCutoff: max(energyBounds.min + 1e-6, energyBounds.max))
+                        ? manager.isStabilityMaskedToNaN(pt.min_detAc, minCutoff: sB.min, maxCutoff: sB.max)
+                        : manager.isEnergyMaskedToNaN(pt.energy, minCutoff: eB.min, maxCutoff: max(eB.min + 1e-6, eB.max))
                     VStack {
                         HStack {
                             FloatingHoverHUD(point: pt, useReduced: manager.useReducedCoordinates, isMaskedNaN: isMasked)
@@ -615,6 +606,7 @@ public struct PoincareStabilityMapView: View {
                 .padding(10)
                 .allowsHitTesting(false)
             }
+            .coordinateSpace(name: "poincareViewport")
             .contentShape(Rectangle())
             .clipped()
             .gesture(
@@ -645,6 +637,7 @@ public struct PoincareStabilityMapView: View {
                     }
             )
             .onContinuousHover { phase in
+                guard activeLabelDragDeltas.isEmpty else { return }
                 switch phase {
                 case .active(let loc):
                     updateHoveredPoint(at: loc, center: center, diskRadius: baseRadius)
@@ -690,7 +683,8 @@ public struct PoincareStabilityMapView: View {
                     gamma: manager.energyGamma,
                     upperPercentile: manager.useCustomEnergyRange ? nil : manager.energyUpperPercentile,
                     useLogScale: manager.useLogStabilityScale,
-                    maskedCount: masked
+                    maskedCount: masked,
+                    stabilityWindowText: stabilityWindowSubtitle
                 )
                 .frame(maxWidth: .infinity)
             }
@@ -825,9 +819,9 @@ public struct PoincareStabilityMapView: View {
         if manager.renderStyle == .smoothSurface && !manager.surfaceCells.isEmpty {
             for cell in manager.surfaceCells {
                 if manager.colorField == .strainEnergy {
-                    if manager.isEnergyMaskedToNaN(cell.avgEnergy, maxCutoff: maxE) { continue }
+                    if manager.isEnergyMaskedToNaN(cell.avgEnergy, minCutoff: minE, maxCutoff: maxE) { continue }
                 } else {
-                    if manager.isStabilityMaskedToNaN(cell.avgDetAc) { continue }
+                    if manager.isStabilityMaskedToNaN(cell.avgDetAc, minCutoff: sBounds.min, maxCutoff: sBounds.max) { continue }
                 }
                 let pts = useRed ? cell.ptsRed : cell.ptsOrig
                 guard pts.count >= 3 else { continue }
@@ -854,9 +848,9 @@ public struct PoincareStabilityMapView: View {
             let ptRadius = CGFloat(manager.pointRadius)
             for pt in manager.points {
                 if manager.colorField == .strainEnergy {
-                    if manager.isEnergyMaskedToNaN(pt.energy, maxCutoff: maxE) { continue }
+                    if manager.isEnergyMaskedToNaN(pt.energy, minCutoff: minE, maxCutoff: maxE) { continue }
                 } else {
-                    if manager.isStabilityMaskedToNaN(pt.min_detAc) { continue }
+                    if manager.isStabilityMaskedToNaN(pt.min_detAc, minCutoff: sBounds.min, maxCutoff: sBounds.max) { continue }
                 }
                 let px = useRed ? pt.x_red : pt.x
                 let py = useRed ? pt.y_red : pt.y
@@ -1550,7 +1544,7 @@ private struct PoincareDraggableLabelPill: View {
             }
             .onTapGesture(perform: onTap)
             .highPriorityGesture(
-                DragGesture(minimumDistance: 2)
+                DragGesture(minimumDistance: 2, coordinateSpace: .named("poincareViewport"))
                     .onChanged { val in
                         onDragChanged(val.translation)
                     }
@@ -1639,6 +1633,7 @@ struct ColorbarLegendView: View {
     var upperPercentile: Double? = nil
     var useLogScale: Bool = true
     var maskedCount: Int = 0
+    var stabilityWindowText: String = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -1656,7 +1651,8 @@ struct ColorbarLegendView: View {
                 }
                 Spacer()
                 if colorField == .acousticStability {
-                    Text(useLogScale ? "asinh Log Scale" : "Linear Scale")
+                    let scaleLabel = useLogScale ? "asinh Log Scale" : "Linear Scale"
+                    Text(stabilityWindowText.isEmpty ? scaleLabel : "\(stabilityWindowText) · \(scaleLabel)")
                         .font(.system(size: 9, design: .monospaced))
                         .foregroundColor(.secondary)
                         .lineLimit(1)

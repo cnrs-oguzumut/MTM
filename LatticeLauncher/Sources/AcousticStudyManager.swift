@@ -364,25 +364,22 @@ public class AcousticStudyManager: ObservableObject {
     @Published public var pointRadius: Double = 3.5
     @Published public var colormapPreset: String = "RdYlBu"
     
-    // Poincaré Stability NaN Threshold Masking & Custom Color Scale
-    @Published public var stabilityMaskAboveEnabled: Bool = false
-    @Published public var stabilityMaskAboveValue: Double = 200.0
-    @Published public var stabilityMaskBelowEnabled: Bool = false
-    @Published public var stabilityMaskBelowValue: Double = -200.0
+    // Poincaré Stability Percentile-Wise NaN Filtering & Custom Color Scale
+    @Published public var stabilityLowerPercentile: Double = 0.0
+    @Published public var stabilityUpperPercentile: Double = 100.0
+    @Published public var stabilityMaskOnlyStable: Bool = false
     @Published public var stabilityMaskAsNaN: Bool = true
     @Published public var useCustomStabilityRange: Bool = false
     @Published public var customStabilityMin: Double = -100.0
     @Published public var customStabilityMax: Double = 100.0
     @Published public private(set) var sortedDetAc: [Double] = []
     
-    // Poincaré Energy Color Scale & Percentile / NaN Threshold Filtering
+    // Poincaré Energy Color Scale & Percentile-Wise NaN Filtering
     @Published public var energyColormap: EnergyColormapPreset = .inferno
     @Published public var invertEnergyColormap: Bool = false
     @Published public var energyUpperPercentile: Double = 95.0
     @Published public var energyLowerPercentile: Double = 0.0
     @Published public var discardAbovePercentile: Bool = true
-    @Published public var energyMaskBelowEnabled: Bool = false
-    @Published public var energyMaskBelowValue: Double = 0.0
     @Published public var energyGamma: Double = 0.65
     @Published public var useCustomEnergyRange: Bool = false
     @Published public var customEnergyMin: Double = 0.0
@@ -397,69 +394,64 @@ public class AcousticStudyManager: ObservableObject {
         showAxisLabels = true
     }
     
-    public func isStabilityMaskedToNaN(_ value: Double) -> Bool {
+    public func isStabilityMaskedToNaN(_ value: Double, minCutoff: Double, maxCutoff: Double) -> Bool {
         if !value.isFinite { return true }
+        if stabilityMaskOnlyStable && value < 0.0 { return true }
         guard stabilityMaskAsNaN else { return false }
-        if stabilityMaskAboveEnabled && value > stabilityMaskAboveValue { return true }
-        if stabilityMaskBelowEnabled && value < stabilityMaskBelowValue { return true }
+        if (useCustomStabilityRange || stabilityLowerPercentile > 0.01) && value < minCutoff { return true }
+        if (useCustomStabilityRange || stabilityUpperPercentile < 99.99) && value > maxCutoff { return true }
         return false
     }
     
-    public func isEnergyMaskedToNaN(_ value: Double, maxCutoff: Double) -> Bool {
+    public func isEnergyMaskedToNaN(_ value: Double, minCutoff: Double, maxCutoff: Double) -> Bool {
         if !value.isFinite { return true }
         guard discardAbovePercentile else { return false }
-        if energyMaskBelowEnabled && value < energyMaskBelowValue { return true }
+        if (useCustomEnergyRange || energyLowerPercentile > 0.01) && value < minCutoff { return true }
         if (useCustomEnergyRange || energyUpperPercentile < 99.99) && value > maxCutoff { return true }
         return false
     }
     
     public var hasActiveStabilityMask: Bool {
-        stabilityMaskAboveEnabled || stabilityMaskBelowEnabled || useCustomStabilityRange
+        stabilityMaskOnlyStable || useCustomStabilityRange || stabilityLowerPercentile > 0.01 || stabilityUpperPercentile < 99.99
     }
     
     public var hasActiveEnergyMask: Bool {
-        energyMaskBelowEnabled || useCustomEnergyRange || (discardAbovePercentile && energyUpperPercentile < 99.99)
+        useCustomEnergyRange || energyLowerPercentile > 0.01 || (discardAbovePercentile && energyUpperPercentile < 99.99)
     }
     
     public var effectiveStabilityBounds: (min: Double, max: Double, keptCount: Int, totalCount: Int, maskedCount: Int) {
         let total = sortedDetAc.count
         guard total > 0 else {
-            let lo = summary.min_detAc_min
+            let lo = stabilityMaskOnlyStable ? max(0.0, summary.min_detAc_min) : summary.min_detAc_min
             let hi = max(summary.min_detAc_max, lo + 1e-6)
             return (min: lo, max: hi, keptCount: 0, totalCount: 0, maskedCount: 0)
         }
-        var kept = 0
-        var unmaskedMin = Double.infinity
-        var unmaskedMax = -Double.infinity
-        for v in sortedDetAc {
-            let outAbove = stabilityMaskAboveEnabled && v > stabilityMaskAboveValue
-            let outBelow = stabilityMaskBelowEnabled && v < stabilityMaskBelowValue
-            if stabilityMaskAsNaN && (outAbove || outBelow) { continue }
-            kept += 1
-            let eff = v
-            let clamped = (stabilityMaskBelowEnabled ? max(stabilityMaskBelowValue, eff) : eff)
-            let clamped2 = (stabilityMaskAboveEnabled ? min(stabilityMaskAboveValue, clamped) : clamped)
-            if clamped2 < unmaskedMin { unmaskedMin = clamped2 }
-            if clamped2 > unmaskedMax { unmaskedMax = clamped2 }
-        }
-        let masked = total - kept
+        var lo: Double
+        var hi: Double
         if useCustomStabilityRange {
-            let lo = customStabilityMin
-            let hi = max(customStabilityMax, lo + 1e-9)
-            return (min: lo, max: hi, keptCount: kept, totalCount: total, maskedCount: masked)
+            lo = customStabilityMin
+            hi = max(customStabilityMax, lo + 1e-9)
+        } else {
+            let loPct = max(0.0, min(99.0, stabilityLowerPercentile)) / 100.0
+            let hiPct = max(loPct + 0.001, min(100.0, stabilityUpperPercentile)) / 100.0
+            let loIdx = min(total - 1, max(0, Int((Double(total - 1) * loPct).rounded())))
+            let hiIdx = min(total - 1, max(loIdx, Int((Double(total - 1) * hiPct).rounded())))
+            lo = sortedDetAc[loIdx]
+            hi = max(sortedDetAc[hiIdx], lo + 1e-9)
         }
-        if !unmaskedMin.isFinite || !unmaskedMax.isFinite {
-            let lo = stabilityMaskBelowEnabled ? stabilityMaskBelowValue : summary.min_detAc_min
-            let hi = stabilityMaskAboveEnabled ? stabilityMaskAboveValue : max(summary.min_detAc_max, lo + 1e-6)
-            return (min: lo, max: max(hi, lo + 1e-6), keptCount: kept, totalCount: total, maskedCount: masked)
+        if stabilityMaskOnlyStable {
+            lo = max(0.0, lo)
+            hi = max(hi, lo + 1e-9)
         }
-        return (min: unmaskedMin, max: max(unmaskedMax, unmaskedMin + 1e-9), keptCount: kept, totalCount: total, maskedCount: masked)
+        let kept = sortedDetAc.filter { !isStabilityMaskedToNaN($0, minCutoff: lo, maxCutoff: hi) }.count
+        return (min: lo, max: hi, keptCount: kept, totalCount: total, maskedCount: total - kept)
     }
     
     public func resetColorMaskAndScale(for field: ColorFieldMode) {
         if field == .acousticStability {
-            stabilityMaskAboveEnabled = false
-            stabilityMaskBelowEnabled = false
+            stabilityLowerPercentile = 0.0
+            stabilityUpperPercentile = 100.0
+            stabilityMaskOnlyStable = false
             stabilityMaskAsNaN = true
             useCustomStabilityRange = false
             if !sortedDetAc.isEmpty {
@@ -469,7 +461,6 @@ public class AcousticStudyManager: ObservableObject {
                 customStabilityMax = sortedDetAc[hiIdx]
             }
         } else {
-            energyMaskBelowEnabled = false
             energyUpperPercentile = 95.0
             energyLowerPercentile = 0.0
             useCustomEnergyRange = false
@@ -488,28 +479,20 @@ public class AcousticStudyManager: ObservableObject {
         guard total > 0 else {
             return (min: summary.energy_min, max: max(summary.energy_max, summary.energy_min + 1e-6), keptCount: 0, totalCount: 0)
         }
+        let loVal: Double
+        let hiVal: Double
         if useCustomEnergyRange {
-            let lo = energyMaskBelowEnabled ? max(customEnergyMin, energyMaskBelowValue) : customEnergyMin
-            let hi = max(customEnergyMax, lo + 1e-9)
-            let kept = sortedEnergies.filter { v in
-                if energyMaskBelowEnabled && discardAbovePercentile && v < energyMaskBelowValue { return false }
-                if discardAbovePercentile && v > hi { return false }
-                return true
-            }.count
-            return (min: lo, max: hi, keptCount: kept, totalCount: total)
+            loVal = customEnergyMin
+            hiVal = max(customEnergyMax, loVal + 1e-9)
+        } else {
+            let loPct = max(0.0, min(99.0, energyLowerPercentile)) / 100.0
+            let hiPct = max(loPct + 0.001, min(100.0, energyUpperPercentile)) / 100.0
+            let loIdx = min(total - 1, max(0, Int((Double(total - 1) * loPct).rounded())))
+            let hiIdx = min(total - 1, max(loIdx, Int((Double(total - 1) * hiPct).rounded())))
+            loVal = sortedEnergies[loIdx]
+            hiVal = max(sortedEnergies[hiIdx], loVal + 1e-9)
         }
-        let loPct = max(0.0, min(99.0, energyLowerPercentile)) / 100.0
-        let hiPct = max(loPct + 0.001, min(100.0, energyUpperPercentile)) / 100.0
-        let loIdx = min(total - 1, max(0, Int(Double(total - 1) * loPct)))
-        let hiIdx = min(total - 1, max(loIdx, Int(Double(total - 1) * hiPct)))
-        let baseLo = sortedEnergies[loIdx]
-        let loVal = energyMaskBelowEnabled ? max(baseLo, energyMaskBelowValue) : baseLo
-        let hiVal = max(sortedEnergies[hiIdx], loVal + 1e-9)
-        let kept = sortedEnergies.filter { v in
-            if energyMaskBelowEnabled && discardAbovePercentile && v < energyMaskBelowValue { return false }
-            if discardAbovePercentile && energyUpperPercentile < 99.99 && v > hiVal { return false }
-            return true
-        }.count
+        let kept = sortedEnergies.filter { !isEnergyMaskedToNaN($0, minCutoff: loVal, maxCutoff: hiVal) }.count
         return (min: loVal, max: hiVal, keptCount: kept, totalCount: total)
     }
     
