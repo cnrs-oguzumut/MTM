@@ -44,6 +44,10 @@ public extension Notification.Name {
     static let toggleComplexityMode = Notification.Name("LatticeLauncher.toggleComplexityMode")
     static let runSimulationCommand = Notification.Name("LatticeLauncher.runSimulationCommand")
     static let stopSimulationCommand = Notification.Name("LatticeLauncher.stopSimulationCommand")
+    static let openWorkflowOutputFolder = Notification.Name("LatticeLauncher.openWorkflowOutputFolder")
+    static let openWorkflowVTKPicker = Notification.Name("LatticeLauncher.openWorkflowVTKPicker")
+    static let focusWorkflowResultsTab = Notification.Name("LatticeLauncher.focusWorkflowResultsTab")
+    static let applyWorkflowPresetSelection = Notification.Name("LatticeLauncher.applyWorkflowPresetSelection")
 }
 
 // MARK: - Reusable Inline '?' Contextual Help Popover Button

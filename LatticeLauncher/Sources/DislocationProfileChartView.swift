@@ -80,6 +80,8 @@ public enum SlipXRange: String, CaseIterable, Identifiable {
 
 public struct DislocationProfileChartView: View {
     @EnvironmentObject var runner: ProcessRunner
+    public var externalData: DislocationProfileJSONRoot? = nil
+    public var onRefresh: (() -> Void)? = nil
     
     @State private var plotMode: DislocationPlotMode = .radialEnergy
     @State private var stateSelection: DislocationStateSelection = .relaxed
@@ -96,9 +98,14 @@ public struct DislocationProfileChartView: View {
     
     // Crosshair hover state
     @State private var hoveredX: Double?
+
+    public init(externalData: DislocationProfileJSONRoot? = nil, onRefresh: (() -> Void)? = nil) {
+        self.externalData = externalData
+        self.onRefresh = onRefresh
+    }
     
     private var data: DislocationProfileJSONRoot? {
-        runner.dislocationData
+        externalData ?? runner.dislocationData
     }
     
     public var body: some View {
@@ -127,7 +134,11 @@ public struct DislocationProfileChartView: View {
         }
         .background(BlueHour.canvasBackground)
         .onAppear {
-            runner.pollDislocationProfiles()
+            if let onRefresh {
+                onRefresh()
+            } else if externalData == nil {
+                runner.pollDislocationProfiles()
+            }
         }
     }
     

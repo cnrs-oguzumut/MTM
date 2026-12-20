@@ -63,11 +63,34 @@ public struct SpecimenDefinition: Codable, Equatable {
     public var cslN: Int = 0
     public var cslKx: Int = 1
     public var cslKy: Int = 1
+    public var autoScaleSupercell: Bool = true
     public var seed: Int = 42
     public var initialCheckpointPath: String = ""
     public var geometry: MacroscopicGeometryConfigModel = MacroscopicGeometryConfigModel()
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        nx = try c.decodeIfPresent(Int.self, forKey: .nx) ?? 40
+        ny = try c.decodeIfPresent(Int.self, forKey: .ny) ?? 40
+        latticeSymmetry = try c.decodeIfPresent(LatticeSymmetry.self, forKey: .latticeSymmetry) ?? .square
+        potentialMode = try c.decodeIfPresent(PotentialMode.self, forKey: .potentialMode) ?? .zanzotto
+        triangularReference = try c.decodeIfPresent(Bool.self, forKey: .triangularReference) ?? false
+        beta = try c.decodeIfPresent(Double.self, forKey: .beta) ?? -0.25
+        bulkK = try c.decodeIfPresent(Double.self, forKey: .bulkK) ?? 5.0
+        boundaryRegime = try c.decodeIfPresent(SpecimenRegime.self, forKey: .boundaryRegime) ?? .periodic
+        useRotation = try c.decodeIfPresent(Bool.self, forKey: .useRotation) ?? false
+        rotationAngle = try c.decodeIfPresent(Double.self, forKey: .rotationAngle) ?? 0.0
+        cslM = try c.decodeIfPresent(Int.self, forKey: .cslM) ?? 1
+        cslN = try c.decodeIfPresent(Int.self, forKey: .cslN) ?? 0
+        cslKx = try c.decodeIfPresent(Int.self, forKey: .cslKx) ?? 1
+        cslKy = try c.decodeIfPresent(Int.self, forKey: .cslKy) ?? 1
+        autoScaleSupercell = try c.decodeIfPresent(Bool.self, forKey: .autoScaleSupercell) ?? true
+        seed = try c.decodeIfPresent(Int.self, forKey: .seed) ?? 42
+        initialCheckpointPath = try c.decodeIfPresent(String.self, forKey: .initialCheckpointPath) ?? ""
+        geometry = try c.decodeIfPresent(MacroscopicGeometryConfigModel.self, forKey: .geometry) ?? MacroscopicGeometryConfigModel()
+    }
 
     public var isPeriodicBase: Bool {
         if geometry.enabled && geometry.microstructure.isPeriodicVoronoi { return true }
@@ -107,6 +130,8 @@ public struct SolverDefaults: Codable, Equatable {
     public var precondRefreshEvery: Int = 0
     public var precondFromStep: Int = 0
     public var eigenSolver: EigenSolverType = .fast
+    public var eigModes: Int = 5
+    public var eigVectors: Int = 2
     public var ompThreads: Int = max(1, ProcessInfo.processInfo.activeProcessorCount - 2)
     public var blasThreads: Int = max(1, ProcessInfo.processInfo.activeProcessorCount - 2)
     public var checkpointInterval: Int = 200
@@ -116,8 +141,31 @@ public struct SolverDefaults: Codable, Equatable {
     public var traceAvalanche: Bool = false
     public var saveTriangleData: Bool = false
     public var compactOutput: Bool = false
+    public var customBaseOutputDirectory: String = ""
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaultThreads = max(1, ProcessInfo.processInfo.activeProcessorCount - 2)
+        preconditioner = try c.decodeIfPresent(PreconditionerType.self, forKey: .preconditioner) ?? .stiffness
+        gradTol = try c.decodeIfPresent(Double.self, forKey: .gradTol) ?? 1e-6
+        precondRefreshEvery = try c.decodeIfPresent(Int.self, forKey: .precondRefreshEvery) ?? 0
+        precondFromStep = try c.decodeIfPresent(Int.self, forKey: .precondFromStep) ?? 0
+        eigenSolver = try c.decodeIfPresent(EigenSolverType.self, forKey: .eigenSolver) ?? .fast
+        eigModes = try c.decodeIfPresent(Int.self, forKey: .eigModes) ?? 5
+        eigVectors = try c.decodeIfPresent(Int.self, forKey: .eigVectors) ?? 2
+        ompThreads = try c.decodeIfPresent(Int.self, forKey: .ompThreads) ?? defaultThreads
+        blasThreads = try c.decodeIfPresent(Int.self, forKey: .blasThreads) ?? defaultThreads
+        checkpointInterval = try c.decodeIfPresent(Int.self, forKey: .checkpointInterval) ?? 200
+        stressDropThreshold = try c.decodeIfPresent(Double.self, forKey: .stressDropThreshold) ?? 0.10
+        saveVTKEvery = try c.decodeIfPresent(Int.self, forKey: .saveVTKEvery) ?? 10
+        saveSurgeryVTK = try c.decodeIfPresent(Bool.self, forKey: .saveSurgeryVTK) ?? false
+        traceAvalanche = try c.decodeIfPresent(Bool.self, forKey: .traceAvalanche) ?? false
+        saveTriangleData = try c.decodeIfPresent(Bool.self, forKey: .saveTriangleData) ?? false
+        compactOutput = try c.decodeIfPresent(Bool.self, forKey: .compactOutput) ?? false
+        customBaseOutputDirectory = try c.decodeIfPresent(String.self, forKey: .customBaseOutputDirectory) ?? ""
+    }
 }
 
 // MARK: - Stage Handoff Policy
@@ -177,8 +225,10 @@ public enum WorkflowStageKind: Codable, Equatable {
     case strainLoad(StrainLoadStageConfig)
     case stressLoad(StressLoadStageConfig)
     case nanoindentation(IndenterStageConfig)
+    case staircaseShift(ShiftStageConfig)
     case volterraPeierls(VolterraStageConfig)
     case geometrySurgery(SurgeryStageConfig)
+    case gbEnergySweep(GBSweepStageConfig)
     case stiffnessSpectrum(StiffnessStageConfig)
     case acousticStudy(AcousticStageConfig)
 
@@ -188,8 +238,10 @@ public enum WorkflowStageKind: Codable, Equatable {
         case .strainLoad: return "Strain Load"
         case .stressLoad: return "Stress / Force Load"
         case .nanoindentation: return "Nanoindentation"
+        case .staircaseShift: return "Staircase Shift"
         case .volterraPeierls: return "Volterra / Peierls"
         case .geometrySurgery: return "Geometry Surgery"
+        case .gbEnergySweep: return "GB Energy Sweep γ_GB(Δθ)"
         case .stiffnessSpectrum: return "Stiffness Eigenmodes"
         case .acousticStudy: return "Acoustic Stability"
         }
@@ -201,8 +253,10 @@ public enum WorkflowStageKind: Codable, Equatable {
         case .strainLoad: return "arrow.left.and.right.righttriangle.left.righttriangle.right"
         case .stressLoad: return "arrow.up.and.down.and.arrow.left.and.right"
         case .nanoindentation: return "arrow.down.to.line.compact"
+        case .staircaseShift: return "stairs"
         case .volterraPeierls: return "circle.dotted"
         case .geometrySurgery: return "scissors"
+        case .gbEnergySweep: return "chart.xyaxis.line"
         case .stiffnessSpectrum: return "point.3.filled.connected.trianglepath.dotted"
         case .acousticStudy: return "waveform.path.ecg"
         }
@@ -214,8 +268,10 @@ public enum WorkflowStageKind: Codable, Equatable {
         case .strainLoad: return "strain"
         case .stressLoad: return "stress"
         case .nanoindentation: return "indent"
+        case .staircaseShift: return "shift"
         case .volterraPeierls: return "peierls"
         case .geometrySurgery: return "surgery"
+        case .gbEnergySweep: return "gb_sweep"
         case .stiffnessSpectrum: return "stiffness"
         case .acousticStudy: return "acoustic"
         }
@@ -223,13 +279,16 @@ public enum WorkflowStageKind: Codable, Equatable {
 
     public var producesCheckpoint: Bool {
         switch self {
-        case .stiffnessSpectrum, .acousticStudy: return false
+        case .stiffnessSpectrum, .acousticStudy, .staircaseShift, .gbEnergySweep: return false
         default: return true
         }
     }
 
     public var isAnalysisOnly: Bool {
-        !producesCheckpoint
+        switch self {
+        case .stiffnessSpectrum, .acousticStudy: return true
+        default: return false
+        }
     }
 
     public static func defaultStage(for template: String) -> WorkflowStage {
@@ -246,10 +305,14 @@ public enum WorkflowStageKind: Codable, Equatable {
                 kind: .nanoindentation(IndenterStageConfig()),
                 handoff: StageHandoffPolicy(usePreviousCheckpoint: true, reanchorReference: false, resetPlasticMemory: false, saveFinalCheckpoint: true)
             )
+        case "shift":
+            return WorkflowStage(name: "Staircase Shift", kind: .staircaseShift(ShiftStageConfig()))
         case "peierls":
             return WorkflowStage(name: "Volterra / Peierls", kind: .volterraPeierls(VolterraStageConfig()))
         case "surgery":
             return WorkflowStage(name: "Recarve Cutout", kind: .geometrySurgery(SurgeryStageConfig()))
+        case "gb_sweep":
+            return WorkflowStage(name: "GB Energy Sweep", kind: .gbEnergySweep(GBSweepStageConfig()))
         case "stiffness":
             return WorkflowStage(name: "Stiffness Eigenmodes", kind: .stiffnessSpectrum(StiffnessStageConfig()))
         case "acoustic":
@@ -339,6 +402,8 @@ public struct StressLoadStageConfig: Codable, Equatable {
     public var noiseLevel: Double = 0.02
     public var useSpecimenTractions: Bool = false
     public var boundaryRules: [BoundaryZoneRuleModel] = []
+    public var eigEvery: Int = 0
+    public var eigAtAvalanche: Bool = false
 
     public init(
         preset: String = "shear",
@@ -350,7 +415,9 @@ public struct StressLoadStageConfig: Codable, Equatable {
         enableRemeshing: Bool = true,
         noiseLevel: Double = 0.02,
         useSpecimenTractions: Bool = false,
-        boundaryRules: [BoundaryZoneRuleModel] = []
+        boundaryRules: [BoundaryZoneRuleModel] = [],
+        eigEvery: Int = 0,
+        eigAtAvalanche: Bool = false
     ) {
         self.preset = preset
         self.relaxStressFirst = relaxStressFirst
@@ -362,6 +429,24 @@ public struct StressLoadStageConfig: Codable, Equatable {
         self.noiseLevel = noiseLevel
         self.useSpecimenTractions = useSpecimenTractions
         self.boundaryRules = boundaryRules
+        self.eigEvery = eigEvery
+        self.eigAtAvalanche = eigAtAvalanche
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        preset = try c.decodeIfPresent(String.self, forKey: .preset) ?? "shear"
+        relaxStressFirst = try c.decodeIfPresent(Bool.self, forKey: .relaxStressFirst) ?? true
+        relaxStrain = try c.decodeIfPresent(Double.self, forKey: .relaxStrain) ?? 0.0
+        stressStart = try c.decodeIfPresent(Double.self, forKey: .stressStart) ?? 0.0
+        stressEnd = try c.decodeIfPresent(Double.self, forKey: .stressEnd) ?? 0.20
+        stressStep = try c.decodeIfPresent(Double.self, forKey: .stressStep) ?? 0.005
+        enableRemeshing = try c.decodeIfPresent(Bool.self, forKey: .enableRemeshing) ?? true
+        noiseLevel = try c.decodeIfPresent(Double.self, forKey: .noiseLevel) ?? 0.02
+        useSpecimenTractions = try c.decodeIfPresent(Bool.self, forKey: .useSpecimenTractions) ?? false
+        boundaryRules = try c.decodeIfPresent([BoundaryZoneRuleModel].self, forKey: .boundaryRules) ?? []
+        eigEvery = try c.decodeIfPresent(Int.self, forKey: .eigEvery) ?? 0
+        eigAtAvalanche = try c.decodeIfPresent(Bool.self, forKey: .eigAtAvalanche) ?? false
     }
 }
 
@@ -427,6 +512,12 @@ public struct VolterraStageConfig: Codable, Equatable {
     public var cycleAmplitudeB: Double = 0.0
     public var stepRemesh: Bool = false
     public var averageStress: Bool = false
+    public var cylinderSigmaXX: Double = 0.0
+    public var cylinderSigmaYY: Double = 0.0
+    public var stressTol: Double = 1e-5
+    public var maxMacroIters: Int = 30
+    public var eigEvery: Int = 0
+    public var eigAtAvalanche: Bool = false
     public var dipoleEnabled: Bool = false
     public var dipoleDx: Int = 10
     public var dipoleDy: Int = 10
@@ -444,6 +535,12 @@ public struct VolterraStageConfig: Codable, Equatable {
         cycleAmplitudeB: Double = 0.0,
         stepRemesh: Bool = false,
         averageStress: Bool = false,
+        cylinderSigmaXX: Double = 0.0,
+        cylinderSigmaYY: Double = 0.0,
+        stressTol: Double = 1e-5,
+        maxMacroIters: Int = 30,
+        eigEvery: Int = 0,
+        eigAtAvalanche: Bool = false,
         dipoleEnabled: Bool = false,
         dipoleDx: Int = 10,
         dipoleDy: Int = 10
@@ -460,9 +557,140 @@ public struct VolterraStageConfig: Codable, Equatable {
         self.cycleAmplitudeB = cycleAmplitudeB
         self.stepRemesh = stepRemesh
         self.averageStress = averageStress
+        self.cylinderSigmaXX = cylinderSigmaXX
+        self.cylinderSigmaYY = cylinderSigmaYY
+        self.stressTol = stressTol
+        self.maxMacroIters = maxMacroIters
+        self.eigEvery = eigEvery
+        self.eigAtAvalanche = eigAtAvalanche
         self.dipoleEnabled = dipoleEnabled
         self.dipoleDx = dipoleDx
         self.dipoleDy = dipoleDy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rFreeA0 = try c.decodeIfPresent(Double.self, forKey: .rFreeA0) ?? 20.0
+        enableRemeshing = try c.decodeIfPresent(Bool.self, forKey: .enableRemeshing) ?? false
+        exportFullMesh = try c.decodeIfPresent(Bool.self, forKey: .exportFullMesh) ?? true
+        relaxMacroStress = try c.decodeIfPresent(Bool.self, forKey: .relaxMacroStress) ?? false
+        loadMode = try c.decodeIfPresent(CylinderLoadMode.self, forKey: .loadMode) ?? .stress
+        alphaStart = try c.decodeIfPresent(Double.self, forKey: .alphaStart) ?? 0.0
+        alphaEnd = try c.decodeIfPresent(Double.self, forKey: .alphaEnd) ?? 0.10
+        stepSize = try c.decodeIfPresent(Double.self, forKey: .stepSize) ?? 0.002
+        coreShiftB = try c.decodeIfPresent(Double.self, forKey: .coreShiftB) ?? 0.0
+        cycleAmplitudeB = try c.decodeIfPresent(Double.self, forKey: .cycleAmplitudeB) ?? 0.0
+        stepRemesh = try c.decodeIfPresent(Bool.self, forKey: .stepRemesh) ?? false
+        averageStress = try c.decodeIfPresent(Bool.self, forKey: .averageStress) ?? false
+        cylinderSigmaXX = try c.decodeIfPresent(Double.self, forKey: .cylinderSigmaXX) ?? 0.0
+        cylinderSigmaYY = try c.decodeIfPresent(Double.self, forKey: .cylinderSigmaYY) ?? 0.0
+        stressTol = try c.decodeIfPresent(Double.self, forKey: .stressTol) ?? 1e-5
+        maxMacroIters = try c.decodeIfPresent(Int.self, forKey: .maxMacroIters) ?? 30
+        eigEvery = try c.decodeIfPresent(Int.self, forKey: .eigEvery) ?? 0
+        eigAtAvalanche = try c.decodeIfPresent(Bool.self, forKey: .eigAtAvalanche) ?? false
+        dipoleEnabled = try c.decodeIfPresent(Bool.self, forKey: .dipoleEnabled) ?? false
+        dipoleDx = try c.decodeIfPresent(Int.self, forKey: .dipoleDx) ?? 10
+        dipoleDy = try c.decodeIfPresent(Int.self, forKey: .dipoleDy) ?? 10
+    }
+}
+
+public struct ShiftStageConfig: Codable, Equatable {
+    public var amplitude: Double = 2.0
+    public var stepSize: Double = 0.02
+    public var perturbMesh: Bool = false
+    public var enableRemeshing: Bool = true
+
+    public init(
+        amplitude: Double = 2.0,
+        stepSize: Double = 0.02,
+        perturbMesh: Bool = false,
+        enableRemeshing: Bool = true
+    ) {
+        self.amplitude = amplitude
+        self.stepSize = stepSize
+        self.perturbMesh = perturbMesh
+        self.enableRemeshing = enableRemeshing
+    }
+
+    public var estimatedTotalSteps: Int {
+        let amp = max(0.0, amplitude)
+        let du = max(1e-6, abs(stepSize))
+        var hLevel = 0.0
+        var vLevel = 0.0
+        var count = 0
+        while hLevel < amp - 1e-12 || vLevel < amp - 1e-12 {
+            if hLevel < amp - 1e-12 {
+                let nextH = min(amp, hLevel + 1.0)
+                count += max(1, Int(ceil((nextH - hLevel) / du - 1e-9)))
+                hLevel = nextH
+            }
+            if vLevel < amp - 1e-12 {
+                let nextV = min(amp, vLevel + 1.0)
+                count += max(1, Int(ceil((nextV - vLevel) / du - 1e-9)))
+                vLevel = nextV
+            }
+        }
+        return count
+    }
+}
+
+public struct GBSweepStageConfig: Codable, Equatable {
+    public var continuousMode: Bool = true
+    public var thetaMinDeg: Double = 0.0
+    public var thetaMaxDeg: Double = 45.0
+    public var deltaThetaStepDeg: Double = 2.5
+    public var includeExactCusps: Bool = true
+    public var useCuratedCSLOnly: Bool = true
+    public var autoCommensurateBox: Bool = true
+    public var autoScanGBShift: Bool = false
+    public var gbShiftScanSteps: Int = 9
+    public var enableRemeshing: Bool = true
+
+    public init(
+        continuousMode: Bool = true,
+        thetaMinDeg: Double = 0.0,
+        thetaMaxDeg: Double = 45.0,
+        deltaThetaStepDeg: Double = 2.5,
+        includeExactCusps: Bool = true,
+        useCuratedCSLOnly: Bool = true,
+        autoCommensurateBox: Bool = true,
+        autoScanGBShift: Bool = false,
+        gbShiftScanSteps: Int = 9,
+        enableRemeshing: Bool = true
+    ) {
+        self.continuousMode = continuousMode
+        self.thetaMinDeg = thetaMinDeg
+        self.thetaMaxDeg = thetaMaxDeg
+        self.deltaThetaStepDeg = deltaThetaStepDeg
+        self.includeExactCusps = includeExactCusps
+        self.useCuratedCSLOnly = useCuratedCSLOnly
+        self.autoCommensurateBox = autoCommensurateBox
+        self.autoScanGBShift = autoScanGBShift
+        self.gbShiftScanSteps = gbShiftScanSteps
+        self.enableRemeshing = enableRemeshing
+    }
+
+    public func candidates(for lattice: LatticeSymmetry) -> [CSLRationalMatch] {
+        let isTri = (lattice == .triangular)
+        if continuousMode {
+            return CSLRationalizer.buildContinuousSweep(
+                thetaMinDeg: thetaMinDeg,
+                thetaMaxDeg: thetaMaxDeg,
+                stepDeltaThetaDeg: max(0.25, deltaThetaStepDeg),
+                isTriangular: isTri,
+                includeExactCusps: includeExactCusps
+            )
+        }
+        let symDeg = isTri ? 60.0 : 90.0
+        let lo = min(thetaMinDeg, thetaMaxDeg)
+        let hi = min(0.5 * symDeg, max(thetaMinDeg, thetaMaxDeg))
+        let source: [CSLRationalMatch]
+        if isTri {
+            source = useCuratedCSLOnly ? CSLRationalizer.curatedTriangularCatalog : CSLRationalizer.allTriangularCandidates
+        } else {
+            source = useCuratedCSLOnly ? CSLRationalizer.curatedCatalog : CSLRationalizer.allCandidates
+        }
+        return source.filter { $0.halfAngleDeg >= lo - 1e-4 && $0.halfAngleDeg <= hi + 1e-4 }
     }
 }
 
@@ -643,6 +871,54 @@ public enum StageValidationEngine {
                         message: "PBC stress control expects a periodic cell.",
                         suggestion: "Enable 'Use Specimen Tractions / Dead Load' for finite specimens.",
                         quickFix: .enableSpecimenTractions(stageID: stage.id)
+                    ))
+                }
+                if cfg.useSpecimenTractions {
+                    let activeRules = cfg.boundaryRules.isEmpty ? scheme.specimen.geometry.boundary_rules : cfg.boundaryRules
+                    let hasLoadRule = activeRules.contains { $0.enabled && ($0.kind == .traction || $0.kind == .forceGrip) }
+                    if !hasLoadRule {
+                        issues.append(StageValidationIssue(
+                            stageID: stage.id, severity: .warning,
+                            message: "No active dead-load traction or rigid force grip rule.",
+                            suggestion: "Add a Prescribed Traction or Rigid Force Grip boundary rule."
+                        ))
+                    }
+                }
+            case .staircaseShift(let cfg):
+                if cfg.amplitude <= 0 {
+                    issues.append(StageValidationIssue(
+                        stageID: stage.id, severity: .error,
+                        message: "Shift amplitude must be positive.",
+                        suggestion: "Set amplitude > 0 (e.g. 2.0 a₀)."
+                    ))
+                }
+                if abs(cfg.stepSize) < 1e-12 {
+                    issues.append(StageValidationIssue(
+                        stageID: stage.id, severity: .error,
+                        message: "Shift step Δu cannot be zero.",
+                        suggestion: "Set a non-zero step size (e.g. 0.02 a₀)."
+                    ))
+                }
+            case .gbEnergySweep(let cfg):
+                if cfg.deltaThetaStepDeg <= 0 {
+                    issues.append(StageValidationIssue(
+                        stageID: stage.id, severity: .error,
+                        message: "Misorientation step Δθ must be positive.",
+                        suggestion: "Set Δθ > 0 (e.g. 2.5°)."
+                    ))
+                }
+                if cfg.thetaMaxDeg < cfg.thetaMinDeg {
+                    issues.append(StageValidationIssue(
+                        stageID: stage.id, severity: .error,
+                        message: "θ Max must be ≥ θ Min.",
+                        suggestion: "Swap θ Min and θ Max."
+                    ))
+                }
+                if cfg.candidates(for: scheme.specimen.latticeSymmetry).isEmpty {
+                    issues.append(StageValidationIssue(
+                        stageID: stage.id, severity: .warning,
+                        message: "No CSL candidates fall within [θ Min, θ Max].",
+                        suggestion: "Widen the angle range or enable Continuous Sweep."
                     ))
                 }
             case .nanoindentation(let cfg):

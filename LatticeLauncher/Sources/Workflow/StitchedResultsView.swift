@@ -1,5 +1,6 @@
 import SwiftUI
 import Charts
+import AppKit
 
 public enum StitchedSubTab: String, CaseIterable, Identifiable {
     case synced = "Curve + VTK"
@@ -12,14 +13,32 @@ public enum StitchedSubTab: String, CaseIterable, Identifiable {
 public enum StitchedMetric: String, CaseIterable, Identifiable {
     case stress = "Stress σ"
     case energy = "Energy E"
-    case indenterLoad = "Indenter Load"
+    case eigenvalue = "λ_min"
+    case rotation = "ω(α)"
+    case dislocationCore = "Core E/σ"
+    case gbEnergy = "γ_GB(Δθ)"
     public var id: String { rawValue }
 }
 
 public enum StitchedXAxis: String, CaseIterable, Identifiable {
+    case signedAlpha = "α"
     case cumulativeAlpha = "Σ|Δα|"
-    case signedAlpha = "Signed α"
+    case effectiveStrain = "ε"
     case step = "Step"
+    public var id: String { rawValue }
+}
+
+public enum AxisScaleMode: String, CaseIterable, Identifiable {
+    case autoFit = "Auto-Fit"
+    case schedule = "Schedule"
+    case fromZero = "From 0"
+    case custom = "Custom"
+    public var id: String { rawValue }
+}
+
+public enum ChartDragMode: String, CaseIterable, Identifiable {
+    case scrub = "Scrub"
+    case zoomX = "Zoom X"
     public var id: String { rawValue }
 }
 
@@ -31,11 +50,32 @@ public struct StitchedResultsView: View {
 
     @State private var subTab: StitchedSubTab = .synced
     @State private var metric: StitchedMetric = .stress
-    @State private var xAxis: StitchedXAxis = .cumulativeAlpha
+    @State private var stressComponent: StressComponentType = .primary
+    @State private var showElasticEnergy: Bool = false
+    @State private var showBoxEigenvalue: Bool = false
+    @State private var showLambda2: Bool = true
+    @State private var useInteriorGBGauge: Bool = true
+    @State private var xAxis: StitchedXAxis = .signedAlpha
     @State private var selectedVTKStageID: UUID? = nil
+    @State private var selectedRotStageID: UUID? = nil
     @State private var showRemeshEvents: Bool = true
 
-    // Synchronized playhead state between VTK viewer and stress–strain curve
+    // Full X/Y axis scale controls
+    @State private var xScaleMode: AxisScaleMode = .autoFit
+    @State private var yScaleMode: AxisScaleMode = .autoFit
+    @State private var customXMin: Double = 0.0
+    @State private var customXMax: Double = 1.0
+    @State private var customYMin: Double = 0.0
+    @State private var customYMax: Double = 1.0
+    @State private var showAxesPopover: Bool = false
+
+    // Non-conflicting Scrub vs Zoom X interaction
+    @State private var dragMode: ChartDragMode = .scrub
+    @State private var xZoomRange: ClosedRange<Double>? = nil
+    @State private var zoomDragStartX: CGFloat? = nil
+    @State private var zoomDragCurrentX: CGFloat? = nil
+
+    // Synchronized playhead state between VTK viewer and curve
     @State private var activeVTKURL: URL? = nil
     @State private var activeVTKAlpha: Double? = nil
     @State private var isVTKPlaying: Bool = false
@@ -55,6 +95,38 @@ public struct StitchedResultsView: View {
         Color(red: 0.78, green: 0.22, blue: 0.45)
     ]
 
+    private var hasVolterraOrProfile: Bool {
+        runner.latestDislocationProfile != nil || scheme.stages.contains {
+            if case .volterraPeierls = $0.kind { return true }
+            return false
+        }
+    }
+
+    private var hasGBSweepOrData: Bool {
+        !runner.stitchedGBEnergyPoints.isEmpty || scheme.stages.contains {
+            if case .gbEnergySweep = $0.kind { return true }
+            return false
+        }
+    }
+
+    private var visibleMetrics: [StitchedMetric] {
+        var list: [StitchedMetric] = [.stress, .energy, .eigenvalue, .rotation]
+        if hasVolterraOrProfile || metric == .dislocationCore { list.append(.dislocationCore) }
+        if hasGBSweepOrData || metric == .gbEnergy { list.append(.gbEnergy) }
+        return list
+    }
+
+    private var hasEffectiveStrain: Bool {
+        runner.stitchedPoints.contains { abs($0.effectiveStrain - $0.alpha) > 1e-9 }
+    }
+
+    private var visibleXAxes: [StitchedXAxis] {
+        var list: [StitchedXAxis] = [.signedAlpha, .cumulativeAlpha]
+        if hasEffectiveStrain || xAxis == .effectiveStrain { list.append(.effectiveStrain) }
+        list.append(.step)
+        return list
+    }
+
     private var totalRemeshCount: Int {
         runner.stitchedPoints.filter { $0.localIteration > 0 && $0.shouldRemesh }.count
     }
@@ -63,11 +135,7 @@ public struct StitchedResultsView: View {
         let events = runner.stitchedPoints.filter { $0.localIteration > 0 && $0.shouldRemesh }
         guard events.count > 400 else { return events }
         let stride = max(1, events.count / 300)
-        var sampled: [StitchedCurvePoint] = []
-        for i in Swift.stride(from: 0, to: events.count, by: stride) {
-            sampled.append(events[i])
-        }
-        return sampled
+        return Swift.stride(from: 0, to: events.count, by: stride).map { events[$0] }
     }
 
     private var savedSnapshotMarkers: [(frame: CrossStageVTKFrame, point: StitchedCurvePoint)] {
@@ -107,6 +175,28 @@ public struct StitchedResultsView: View {
         return nil
     }
 
+    private var scheduleAlphaBounds: ClosedRange<Double>? {
+        var lo: Double? = nil
+        var hi: Double? = nil
+        for st in scheme.stages where st.isEnabled {
+            switch st.kind {
+            case .strainLoad(let c):
+                lo = min(lo ?? min(c.alphaStart, c.alphaEnd), min(c.alphaStart, c.alphaEnd))
+                hi = max(hi ?? max(c.alphaStart, c.alphaEnd), max(c.alphaStart, c.alphaEnd))
+            case .stressLoad(let c):
+                lo = min(lo ?? min(c.stressStart, c.stressEnd), min(c.stressStart, c.stressEnd))
+                hi = max(hi ?? max(c.stressStart, c.stressEnd), max(c.stressStart, c.stressEnd))
+            case .volterraPeierls(let c) where c.loadMode != .none:
+                lo = min(lo ?? min(c.alphaStart, c.alphaEnd), min(c.alphaStart, c.alphaEnd))
+                hi = max(hi ?? max(c.alphaStart, c.alphaEnd), max(c.alphaStart, c.alphaEnd))
+            default:
+                break
+            }
+        }
+        if let lo, let hi, hi > lo { return lo...hi }
+        return nil
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
@@ -121,10 +211,17 @@ public struct StitchedResultsView: View {
                 }
                 .pickerStyle(.segmented)
                 .controlSize(.small)
-                .frame(maxWidth: 370)
+                .frame(maxWidth: 380)
                 .fixedSize()
 
                 Spacer(minLength: 6)
+
+                if !runner.gbSweepProgressText.isEmpty && runner.isRunning {
+                    Text(runner.gbSweepProgressText)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(AppTheme.accent)
+                        .lineLimit(1)
+                }
 
                 Text(runner.statusMessage)
                     .font(.system(size: 10.5, design: .monospaced))
@@ -148,12 +245,12 @@ public struct StitchedResultsView: View {
             case .synced:
                 VSplitView {
                     vtkBrowserView
-                        .frame(minHeight: 250)
-                    stitchedChartView(compact: true)
-                        .frame(minHeight: 195, idealHeight: 260)
+                        .frame(minHeight: 240)
+                    diagnosticsPanel(compact: true)
+                        .frame(minHeight: 215, idealHeight: 290)
                 }
             case .curve:
-                stitchedChartView(compact: false)
+                diagnosticsPanel(compact: false)
             case .snapshots:
                 vtkBrowserView
             case .studies:
@@ -161,103 +258,395 @@ public struct StitchedResultsView: View {
             }
         }
         .background(AppTheme.canvasBackground)
+        .onChange(of: xAxis) { _, _ in xZoomRange = nil }
+        .onChange(of: metric) { _, _ in xZoomRange = nil }
+        .onReceive(NotificationCenter.default.publisher(for: .focusWorkflowResultsTab)) { note in
+            let kind = note.object as? String ?? "snapshots"
+            if kind == "openVTK" {
+                subTab = .snapshots
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    NotificationCenter.default.post(name: .openVTKFilePanel, object: nil)
+                }
+            } else if kind == "snapshots" {
+                subTab = .snapshots
+            }
+        }
     }
 
-    private func stitchedChartView(compact: Bool) -> some View {
+    // MARK: - Diagnostics Panel (2-Row Header + Active Chart)
+
+    private func diagnosticsPanel(compact: Bool) -> some View {
         VStack(spacing: 0) {
-            // Curve header strip: Play/Pause + live playhead readout + metric/X-axis controls
-            HStack(spacing: 8) {
-                Button {
-                    if subTab == .curve {
-                        subTab = .synced
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            // Row 1: Primary controls
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Button {
+                        if subTab == .curve {
+                            subTab = .synced
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                externalPlayToggleToken += 1
+                            }
+                        } else {
                             externalPlayToggleToken += 1
                         }
-                    } else {
-                        externalPlayToggleToken += 1
+                    } label: {
+                        Label(isVTKPlaying ? "Pause" : "Play", systemImage: isVTKPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 10.5, weight: .semibold))
                     }
-                } label: {
-                    Label(isVTKPlaying ? "Pause" : "Play", systemImage: isVTKPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 10.5, weight: .semibold))
-                }
-                .controlSize(.small)
-                .modifier(CurvePlayButtonModifier(isPlaying: isVTKPlaying))
-                .fixedSize()
-                .disabled(runner.crossStageVTKFrames.isEmpty)
-                .help("Play saved configurations synchronized with the curve playhead")
+                    .controlSize(.small)
+                    .modifier(CurvePlayButtonModifier(isPlaying: isVTKPlaying))
+                    .fixedSize()
+                    .disabled(runner.crossStageVTKFrames.isEmpty)
+                    .help("Play saved configurations synchronized with the curve playhead")
 
-                Button {
-                    showRemeshEvents.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(showRemeshEvents ? Color.white : Color.red)
-                            .frame(width: 6, height: 6)
-                        Text("Remesh (\(totalRemeshCount))")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    if metric == .stress || metric == .energy {
+                        Button {
+                            showRemeshEvents.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(showRemeshEvents ? Color.white : Color.red)
+                                    .frame(width: 6, height: 6)
+                                Text("Remesh (\(totalRemeshCount))")
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .foregroundColor(showRemeshEvents ? .white : AppTheme.textPrimary)
+                            .background(
+                                Capsule().fill(showRemeshEvents ? Color(red: 0.78, green: 0.16, blue: 0.22) : AppTheme.elevatedSurface.opacity(0.75))
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(showRemeshEvents ? Color(red: 1.0, green: 0.45, blue: 0.48) : Color.secondary.opacity(0.3), lineWidth: 0.8)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .help("Highlight Delaunay remeshing events on the curve")
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .foregroundColor(showRemeshEvents ? .white : AppTheme.textPrimary)
-                    .background(
-                        Capsule().fill(showRemeshEvents ? Color(red: 0.78, green: 0.16, blue: 0.22) : AppTheme.elevatedSurface.opacity(0.75))
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(showRemeshEvents ? Color(red: 1.0, green: 0.45, blue: 0.48) : Color.secondary.opacity(0.3), lineWidth: 0.8)
-                    )
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help("Highlight Delaunay remeshing events on the curve")
 
-                if let active = activeCurvePoint {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(playheadColor)
-                            .frame(width: 7, height: 7)
-                        if let fIdx = active.frameIndex {
-                            Text("Frame \(fIdx + 1)/\(active.totalFrames) · α = \(fmt(active.point.alpha, 3)) · σ = \(fmt(active.point.postStress, 3)) · E = \(fmt(active.point.postEnergy, 1))")
-                        } else {
-                            Text("α = \(fmt(active.point.alpha, 3)) · σ = \(fmt(active.point.postStress, 3)) · E = \(fmt(active.point.postEnergy, 1))")
+                    Picker("", selection: $metric) {
+                        ForEach(visibleMetrics) { m in
+                            Text(m.rawValue).tag(m)
                         }
                     }
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundColor(AppTheme.textPrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(playheadColor.opacity(0.14)))
-                    .overlay(Capsule().strokeBorder(playheadColor.opacity(0.35), lineWidth: 0.8))
-                    .lineLimit(1)
+                    .pickerStyle(.segmented)
+                    .controlSize(.small)
+                    .fixedSize()
+
+                    if metric == .stress {
+                        Menu {
+                            ForEach(StressComponentType.allCases) { comp in
+                                Button {
+                                    stressComponent = comp
+                                } label: {
+                                    if stressComponent == comp {
+                                        Label(comp.rawValue, systemImage: "checkmark")
+                                    } else {
+                                        Text(comp.rawValue)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(stressComponent.shortLabel)
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
+                        .fixedSize()
+                    } else if metric == .energy && runner.stitchedPoints.contains(where: { $0.elasticEnergy != nil }) {
+                        Toggle("Elastic E_el", isOn: $showElasticEnergy)
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .fixedSize()
+                    } else if metric == .eigenvalue {
+                        if runner.stitchedEigenPoints.contains(where: { $0.point.lambdaBox != nil }) {
+                            Toggle("λ_box", isOn: $showBoxEigenvalue)
+                                .toggleStyle(.checkbox)
+                                .controlSize(.small)
+                                .fixedSize()
+                        }
+                        Toggle("λ_2", isOn: $showLambda2)
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .fixedSize()
+                    } else if metric == .gbEnergy {
+                        Picker("", selection: $useInteriorGBGauge) {
+                            Text("Interior Gauge").tag(true)
+                            Text("Total E / L_GB").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
+
+                    if metric == .stress || metric == .energy || metric == .eigenvalue {
+                        Picker("", selection: $xAxis) {
+                            ForEach(visibleXAxes) { x in
+                                Text(x.rawValue).tag(x)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .controlSize(.small)
+                        .fixedSize()
+
+                        Button {
+                            showAxesPopover.toggle()
+                        } label: {
+                            Label("Axes…", systemImage: "ruler")
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                        .controlSize(.small)
+                        .fixedSize()
+                        .popover(isPresented: $showAxesPopover, arrowEdge: .bottom) {
+                            axesControlPopover
+                        }
+                    }
+
+                    Menu {
+                        Button {
+                            exportCSVPanel(filename: "stitched_results.csv") { url in
+                                try runner.exportStitchedCSV(to: url)
+                            }
+                        } label: {
+                            Label("Export Stitched Curve CSV…", systemImage: "chart.xyaxis.line")
+                        }
+                        .disabled(runner.stitchedPoints.isEmpty)
+
+                        Button {
+                            exportCSVPanel(filename: "remesh_avalanches.csv") { url in
+                                try runner.exportAvalanchesCSV(to: url)
+                            }
+                        } label: {
+                            Label("Export Remesh / Avalanches CSV…", systemImage: "burst")
+                        }
+                        .disabled(totalRemeshCount == 0)
+
+                        Divider()
+
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(runner.stitchedCSVString(), forType: .string)
+                        } label: {
+                            Label("Copy Curve CSV to Clipboard", systemImage: "doc.on.doc")
+                        }
+                        .disabled(runner.stitchedPoints.isEmpty)
+                    } label: {
+                        Label("Export", systemImage: "square.and.arrow.up")
+                            .font(.system(size: 10, weight: .medium))
+                    }
+                    .menuStyle(.borderedButton)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+            }
+            .background(AppTheme.controlSurface.opacity(0.85))
+
+            // Row 2: Live KPI & Playhead readout + Scrub/Zoom X
+            HStack(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if let active = activeCurvePoint {
+                            HStack(spacing: 5) {
+                                Circle().fill(playheadColor).frame(width: 7, height: 7)
+                                if let fIdx = active.frameIndex {
+                                    Text("Frame \(fIdx + 1)/\(active.totalFrames) · α = \(fmtDec(active.point.alpha)) · σ = \(fmtDec(active.point.postStress)) · E = \(fmtCompact(active.point.postEnergy))")
+                                } else {
+                                    Text("α = \(fmtDec(active.point.alpha)) · σ = \(fmtDec(active.point.postStress)) · E = \(fmtCompact(active.point.postEnergy))")
+                                }
+                            }
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundColor(AppTheme.textPrimary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2.5)
+                            .background(Capsule().fill(playheadColor.opacity(0.14)))
+                            .overlay(Capsule().strokeBorder(playheadColor.opacity(0.35), lineWidth: 0.8))
+                            .fixedSize()
+                        } else if let last = runner.stitchedPoints.last {
+                            Text("Step \(last.localIteration) · α = \(fmtDec(last.alpha)) · σ = \(fmtDec(last.postStress)) · Remeshed: \(totalRemeshCount)")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(AppTheme.textSecondary)
+                                .fixedSize()
+                        }
+
+                        if let minLam = runner.stitchedEigenPoints.map(\.point.lambdaMin).min() {
+                            Text(String(format: "λ_min = %.3e", locale: Locale(identifier: "en_US_POSIX"), minLam))
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundColor(minLam <= 0 ? AppTheme.statusError : AppTheme.statusDone)
+                                .fixedSize()
+                        }
+                    }
                 }
 
                 Spacer(minLength: 4)
 
-                Picker("", selection: $metric) {
-                    ForEach(StitchedMetric.allCases) { m in
+                if metric == .stress || metric == .energy {
+                    Picker("", selection: $dragMode) {
+                        ForEach(ChartDragMode.allCases) { m in
+                            Text(m.rawValue).tag(m)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .controlSize(.mini)
+                    .frame(width: 118)
+                    .fixedSize()
+
+                    if xZoomRange != nil {
+                        Button("Reset Zoom") { xZoomRange = nil }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .fixedSize()
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .background(AppTheme.controlSurface.opacity(0.55))
+
+            Divider()
+
+            // Active chart content
+            switch metric {
+            case .stress, .energy:
+                mainCurveChart(compact: compact)
+            case .eigenvalue:
+                eigenChart(compact: compact)
+            case .rotation:
+                rotationChartView
+            case .dislocationCore:
+                DislocationProfileChartView(externalData: runner.latestDislocationProfile)
+            case .gbEnergy:
+                gbEnergyChart(compact: compact)
+            }
+        }
+    }
+
+    // MARK: - Axes Popover
+
+    private var axesControlPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Axis Scale Controls")
+                .font(.system(size: 12, weight: .bold))
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("X AXIS (\(xAxisLabel))")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundColor(AppTheme.textSecondary)
+                Picker("", selection: $xScaleMode) {
+                    ForEach(AxisScaleMode.allCases) { m in
                         Text(m.rawValue).tag(m)
                     }
                 }
                 .pickerStyle(.segmented)
                 .controlSize(.small)
-                .frame(maxWidth: 220)
-                .fixedSize()
+                if xScaleMode == .custom {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("X Min").font(.caption2).foregroundColor(AppTheme.textSecondary)
+                            DoubleField(title: "", value: $customXMin, width: 110).controlSize(.small)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("X Max").font(.caption2).foregroundColor(AppTheme.textSecondary)
+                            DoubleField(title: "", value: $customXMax, width: 110).controlSize(.small)
+                        }
+                    }
+                }
+            }
 
-                Picker("", selection: $xAxis) {
-                    ForEach(StitchedXAxis.allCases) { x in
-                        Text(x.rawValue).tag(x)
+            Divider()
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Y AXIS (\(currentYLabel))")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundColor(AppTheme.textSecondary)
+                Picker("", selection: $yScaleMode) {
+                    ForEach([AxisScaleMode.autoFit, .fromZero, .custom]) { m in
+                        Text(m.rawValue).tag(m)
                     }
                 }
                 .pickerStyle(.segmented)
                 .controlSize(.small)
-                .frame(maxWidth: 180)
-                .fixedSize()
+                if yScaleMode == .custom {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Y Min").font(.caption2).foregroundColor(AppTheme.textSecondary)
+                            DoubleField(title: "", value: $customYMin, width: 110).controlSize(.small)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Y Max").font(.caption2).foregroundColor(AppTheme.textSecondary)
+                            DoubleField(title: "", value: $customYMax, width: 110).controlSize(.small)
+                        }
+                    }
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(AppTheme.controlSurface.opacity(0.75))
 
-            Divider()
+            HStack {
+                Button("Reset to Auto-Fit") {
+                    xScaleMode = .autoFit
+                    yScaleMode = .autoFit
+                    xZoomRange = nil
+                }
+                .controlSize(.small)
+                Spacer()
+                Button("Done") { showAxesPopover = false }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(width: 280)
+    }
 
+    // MARK: - Stress & Energy Curve Chart
+
+    private func computeXDomain(values: [Double]) -> ClosedRange<Double> {
+        if let z = xZoomRange, z.upperBound > z.lowerBound {
+            return z
+        }
+        guard let lo = values.min(), let hi = values.max() else { return 0...1 }
+        switch xScaleMode {
+        case .autoFit:
+            let span = hi - lo
+            let pad = span > 1e-12 ? span * 0.04 : max(1e-6, abs(lo) * 0.05)
+            return (lo - pad)...(hi + pad)
+        case .schedule:
+            if xAxis == .signedAlpha, let sched = scheduleAlphaBounds {
+                return sched
+            }
+            let span = hi - lo
+            let pad = span > 1e-12 ? span * 0.04 : max(1e-6, abs(lo) * 0.05)
+            return (lo - pad)...(hi + pad)
+        case .fromZero:
+            let upper = max(hi, 1e-6)
+            return min(0.0, lo)...(upper * 1.04)
+        case .custom:
+            if customXMax > customXMin { return customXMin...customXMax }
+            return lo...(max(hi, lo + 1e-6))
+        }
+    }
+
+    private func computeYDomain(values: [Double]) -> ClosedRange<Double> {
+        guard let lo = values.min(), let hi = values.max() else { return 0...1 }
+        switch yScaleMode {
+        case .autoFit, .schedule:
+            let span = hi - lo
+            let pad = span > 1e-12 ? span * 0.10 : max(1e-6, abs(lo) * 0.10)
+            return (lo - pad)...(hi + pad)
+        case .fromZero:
+            let minBound = min(0.0, lo)
+            let maxBound = max(0.0, hi)
+            let span = max(1e-6, maxBound - minBound)
+            return (minBound < 0 ? minBound - span * 0.06 : 0.0)...(maxBound + span * 0.08)
+        case .custom:
+            if customYMax > customYMin { return customYMin...customYMax }
+            return lo...(max(hi, lo + 1e-6))
+        }
+    }
+
+    private func mainCurveChart(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             if runner.stitchedPoints.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "chart.xyaxis.line")
@@ -269,51 +658,74 @@ public struct StitchedResultsView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                let markers = savedSnapshotMarkers
+                let allPts = runner.stitchedPoints
+                let xDomain = computeXDomain(values: allPts.map { xValue($0) })
+                let visiblePts = allPts.filter { let x = xValue($0); return x >= xDomain.lowerBound && x <= xDomain.upperBound }
+                let yDomain = computeYDomain(values: (visiblePts.isEmpty ? allPts : visiblePts).map { yValue($0) })
+                let markers = savedSnapshotMarkers.filter { let x = xValue($0.point); return x >= xDomain.lowerBound && x <= xDomain.upperBound }
                 let active = activeCurvePoint
+                let visibleRemesh = remeshEvents.filter { let x = xValue($0); return x >= xDomain.lowerBound && x <= xDomain.upperBound }
 
                 Chart {
-                    ForEach(runner.stitchedPoints) { pt in
+                    ForEach(allPts) { pt in
                         LineMark(
                             x: .value(xAxisLabel, xValue(pt)),
-                            y: .value(metric.rawValue, yValue(pt)),
+                            y: .value(currentYLabel, yValue(pt)),
                             series: .value("Stage", pt.stageName)
                         )
                         .foregroundStyle(stagePalette[pt.stageIndex % stagePalette.count])
                         .lineStyle(StrokeStyle(lineWidth: 2.0))
                     }
-                    if xAxis != .signedAlpha {
-                        ForEach(runner.stageBoundaries) { boundary in
-                            if boundary.globalIndex > 0 {
-                                let bx: Double = (xAxis == .step) ? Double(boundary.globalIndex) : boundary.cumulativeAlpha
-                                RuleMark(x: .value("Stage Boundary", bx))
-                                    .foregroundStyle(AppTheme.textSecondary.opacity(0.55))
-                                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                                    .annotation(position: .top, alignment: .leading) {
-                                        Text("S\(boundary.stageIndex + 1)")
-                                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                            .foregroundColor(AppTheme.textSecondary)
-                                    }
+
+                    // Volterra before-remesh overlay
+                    if metric == .stress && stressComponent == .coreShift {
+                        ForEach(allPts) { pt in
+                            if let relaxed = pt.coreShiftRelaxed {
+                                LineMark(
+                                    x: .value(xAxisLabel, xValue(pt)),
+                                    y: .value(currentYLabel, relaxed),
+                                    series: .value("Stage", "Before Remesh")
+                                )
+                                .foregroundStyle(Color.orange)
+                                .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
                             }
                         }
                     }
 
-                    // Dots marking every saved VTK configuration along the curve
+                    if xAxis != .signedAlpha && xAxis != .effectiveStrain {
+                        ForEach(runner.stageBoundaries) { boundary in
+                            if boundary.globalIndex > 0 {
+                                let bx: Double = (xAxis == .step) ? Double(boundary.globalIndex) : boundary.cumulativeAlpha
+                                if bx >= xDomain.lowerBound && bx <= xDomain.upperBound {
+                                    RuleMark(x: .value("Stage Boundary", bx))
+                                        .foregroundStyle(AppTheme.textSecondary.opacity(0.55))
+                                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                        .annotation(position: .top, alignment: .leading) {
+                                            Text("S\(boundary.stageIndex + 1)")
+                                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                                .foregroundColor(AppTheme.textSecondary)
+                                        }
+                                }
+                            }
+                        }
+                    }
+
+                    // Saved VTK markers
                     ForEach(markers, id: \.frame.id) { item in
                         PointMark(
                             x: .value(xAxisLabel, xValue(item.point)),
-                            y: .value(metric.rawValue, yValue(item.point))
+                            y: .value(currentYLabel, yValue(item.point))
                         )
                         .foregroundStyle(AppTheme.accent.opacity(0.45))
                         .symbolSize(compact ? 18 : 22)
                     }
 
-                    // Red dots marking Delaunay remeshing events (excluding initial step 0)
+                    // Red dots for Delaunay remeshing events
                     if showRemeshEvents {
-                        ForEach(remeshEvents) { pt in
+                        ForEach(visibleRemesh) { pt in
                             PointMark(
                                 x: .value(xAxisLabel, xValue(pt)),
-                                y: .value(metric.rawValue, yValue(pt))
+                                y: .value(currentYLabel, yValue(pt))
                             )
                             .symbol(Circle())
                             .symbolSize(compact ? 42 : 52)
@@ -321,7 +733,7 @@ public struct StitchedResultsView: View {
 
                             PointMark(
                                 x: .value(xAxisLabel, xValue(pt)),
-                                y: .value(metric.rawValue, yValue(pt))
+                                y: .value(currentYLabel, yValue(pt))
                             )
                             .symbol(Circle().strokeBorder(lineWidth: 1.4))
                             .symbolSize(compact ? 42 : 52)
@@ -329,51 +741,89 @@ public struct StitchedResultsView: View {
                         }
                     }
 
-                    // Synchronized active playhead vertical line & highlighted dot
+                    // Active VTK playhead cursor & glowing dot
                     if let active {
                         let ax = xValue(active.point)
                         let ay = yValue(active.point)
-                        RuleMark(x: .value("Active", ax))
-                            .foregroundStyle(playheadColor.opacity(0.85))
-                            .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                        if ax >= xDomain.lowerBound && ax <= xDomain.upperBound {
+                            RuleMark(x: .value("Active", ax))
+                                .foregroundStyle(playheadColor.opacity(0.85))
+                                .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
 
-                        PointMark(
-                            x: .value(xAxisLabel, ax),
-                            y: .value(metric.rawValue, ay)
-                        )
-                        .foregroundStyle(playheadColor.opacity(0.28))
-                        .symbolSize(150)
+                            PointMark(
+                                x: .value(xAxisLabel, ax),
+                                y: .value(currentYLabel, ay)
+                            )
+                            .foregroundStyle(playheadColor.opacity(0.28))
+                            .symbolSize(150)
 
-                        PointMark(
-                            x: .value(xAxisLabel, ax),
-                            y: .value(metric.rawValue, ay)
-                        )
-                        .foregroundStyle(playheadColor)
-                        .symbolSize(64)
+                            PointMark(
+                                x: .value(xAxisLabel, ax),
+                                y: .value(currentYLabel, ay)
+                            )
+                            .foregroundStyle(playheadColor)
+                            .symbolSize(64)
+                        }
                     }
                 }
+                .chartXScale(domain: xDomain)
+                .chartYScale(domain: yDomain)
                 .chartXAxisLabel(xAxisLabel)
-                .chartYAxisLabel(metric.rawValue)
-                .chartLegend(compact ? .hidden : .visible)
+                .chartYAxisLabel(currentYLabel)
+                .chartLegend(.hidden)
                 .chartOverlay { proxy in
                     GeometryReader { geo in
-                        Rectangle()
-                            .fill(.clear)
-                            .contentShape(Rectangle())
-                            .gesture(
-                                DragGesture(minimumDistance: 0)
-                                    .onChanged { value in
-                                        scrubCurve(at: value.location, proxy: proxy, geo: geo, markers: markers)
-                                    }
-                            )
+                        ZStack(alignment: .topLeading) {
+                            if let s = zoomDragStartX, let c = zoomDragCurrentX, let anchor = proxy.plotFrame {
+                                let pf = geo[anchor]
+                                let x0 = max(pf.minX, min(s, c))
+                                let x1 = min(pf.maxX, max(s, c))
+                                Rectangle()
+                                    .fill(AppTheme.accent.opacity(0.18))
+                                    .overlay(Rectangle().stroke(AppTheme.accent, lineWidth: 1))
+                                    .frame(width: max(0, x1 - x0), height: pf.height)
+                                    .position(x: (x0 + x1) * 0.5, y: pf.midY)
+                                    .allowsHitTesting(false)
+                            }
+                            Rectangle()
+                                .fill(.clear)
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture(minimumDistance: 0)
+                                        .onChanged { value in
+                                            let shiftHeld = NSEvent.modifierFlags.contains(.shift)
+                                            if dragMode == .zoomX || shiftHeld {
+                                                if zoomDragStartX == nil { zoomDragStartX = value.startLocation.x }
+                                                zoomDragCurrentX = value.location.x
+                                            } else {
+                                                scrubCurve(at: value.location, proxy: proxy, geo: geo, markers: markers)
+                                            }
+                                        }
+                                        .onEnded { value in
+                                            if let s = zoomDragStartX, let c = zoomDragCurrentX, let anchor = proxy.plotFrame {
+                                                let pf = geo[anchor]
+                                                let rx0 = min(s, c) - pf.origin.x
+                                                let rx1 = max(s, c) - pf.origin.x
+                                                if abs(rx1 - rx0) > 8,
+                                                   let v0: Double = proxy.value(atX: rx0),
+                                                   let v1: Double = proxy.value(atX: rx1),
+                                                   v1 > v0 {
+                                                    xZoomRange = v0...v1
+                                                }
+                                            }
+                                            zoomDragStartX = nil
+                                            zoomDragCurrentX = nil
+                                        }
+                                )
+                        }
                     }
                 }
+                .clipped()
                 .padding(.horizontal, compact ? 12 : 16)
                 .padding(.top, compact ? 8 : 14)
                 .padding(.bottom, compact ? 4 : 8)
-                .help("Click or drag along the curve to jump to the nearest saved configuration")
 
-                // Compact stage legend chips + subtle scrub hint
+                // Legend bar
                 HStack(spacing: 8) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -392,9 +842,7 @@ public struct StitchedResultsView: View {
                             }
                             if showRemeshEvents && totalRemeshCount > 0 {
                                 HStack(spacing: 5) {
-                                    Circle()
-                                        .fill(Color.red)
-                                        .frame(width: 7, height: 7)
+                                    Circle().fill(Color.red).frame(width: 7, height: 7)
                                     Text("Remeshed (\(totalRemeshCount))")
                                         .font(.system(size: 10))
                                         .foregroundColor(AppTheme.textPrimary)
@@ -405,18 +853,205 @@ public struct StitchedResultsView: View {
                             }
                         }
                     }
-                    if markers.count > 1 {
-                        Text("Click/drag curve to scrub \(markers.count) VTKs")
-                            .font(.system(size: 9.5))
-                            .foregroundColor(AppTheme.textSecondary)
-                            .fixedSize()
-                    }
+                    Text(dragMode == .zoomX ? "Drag to zoom X · Shift+Drag also zooms" : (markers.count > 1 ? "Click/drag to scrub \(markers.count) VTKs · Shift+Drag zooms" : "Shift+Drag to zoom X"))
+                        .font(.system(size: 9.5))
+                        .foregroundColor(AppTheme.textSecondary)
+                        .fixedSize()
                 }
                 .padding(.horizontal, compact ? 12 : 16)
                 .padding(.bottom, compact ? 6 : 10)
             }
         }
     }
+
+    // MARK: - λ_min(α) Eigenvalue Trajectory
+
+    private func eigenChart(compact: Bool) -> some View {
+        let eigs = runner.stitchedEigenPoints
+        return Group {
+            if eigs.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 30))
+                        .foregroundColor(AppTheme.textSecondary.opacity(0.5))
+                    Text("No eigenvalue telemetry yet. Set 'Eig Every N > 0' on a stage (or enable 'At Avalanches').")
+                        .font(.callout)
+                        .foregroundColor(AppTheme.textSecondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                let useBox = showBoxEigenvalue && eigs.contains { $0.point.lambdaBox != nil }
+                let xs = eigs.map { eigenX($0) }
+                let ys = eigs.compactMap { useBox ? $0.point.lambdaBox : $0.point.lambdaMin } + (showLambda2 && !useBox ? eigs.compactMap { $0.point.lambda2 } : [])
+                let xDom = computeXDomain(values: xs)
+                let yDom = computeYDomain(values: ys)
+
+                Chart {
+                    RuleMark(y: .value("Stability Boundary", 0.0))
+                        .foregroundStyle(Color.red.opacity(0.65))
+                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+
+                    ForEach(eigs) { item in
+                        if let yVal = useBox ? item.point.lambdaBox : item.point.lambdaMin {
+                            LineMark(
+                                x: .value(xAxisLabel, eigenX(item)),
+                                y: .value("λ", yVal),
+                                series: .value("Mode", useBox ? "λ_box" : "λ_min(K)")
+                            )
+                            .foregroundStyle(useBox ? Color.purple : AppTheme.accent)
+                            .lineStyle(StrokeStyle(lineWidth: 2.0))
+
+                            if yVal <= 0 {
+                                PointMark(
+                                    x: .value(xAxisLabel, eigenX(item)),
+                                    y: .value("λ", yVal)
+                                )
+                                .foregroundStyle(Color.red)
+                                .symbolSize(34)
+                            }
+                        }
+                        if showLambda2 && !useBox, let l2 = item.point.lambda2 {
+                            LineMark(
+                                x: .value(xAxisLabel, eigenX(item)),
+                                y: .value("λ", l2),
+                                series: .value("Mode", "λ_2")
+                            )
+                            .foregroundStyle(Color.orange.opacity(0.75))
+                            .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                        }
+                    }
+                }
+                .chartXScale(domain: xDom)
+                .chartYScale(domain: yDom)
+                .chartXAxisLabel(xAxisLabel)
+                .chartYAxisLabel(useBox ? "Free-cell λ_box" : "Lowest Eigenvalue λ_min(K)")
+                .padding(compact ? 12 : 16)
+            }
+        }
+    }
+
+    // MARK: - ω(α) Lattice Rotation
+
+    private var rotationChartView: some View {
+        let stagesWithRot = scheme.stages.filter { !(runner.stageRotationPoints[$0.id]?.isEmpty ?? true) }
+        let activePts: [LatticeRotationPoint] = {
+            if let sid = selectedRotStageID, let pts = runner.stageRotationPoints[sid] { return pts }
+            return runner.stitchedRotationPoints
+        }()
+        return VStack(spacing: 0) {
+            if stagesWithRot.count > 1 {
+                HStack(spacing: 6) {
+                    ForEach(stagesWithRot) { st in
+                        let active = (selectedRotStageID ?? stagesWithRot.last?.id) == st.id
+                        Button {
+                            selectedRotStageID = st.id
+                        } label: {
+                            Text(st.name)
+                                .font(.system(size: 10, weight: active ? .semibold : .regular))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(active ? AppTheme.accent.opacity(0.22) : AppTheme.elevatedSurface.opacity(0.5)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                Divider()
+            }
+            if activePts.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 30))
+                        .foregroundColor(AppTheme.textSecondary.opacity(0.5))
+                    Text("No lattice_rotation_log.csv output yet.")
+                        .font(.callout)
+                        .foregroundColor(AppTheme.textSecondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                LatticeRotationChartView(points: activePts)
+                    .padding(8)
+            }
+        }
+    }
+
+    // MARK: - γ_GB(Δθ) Misorientation Sweep Curve
+
+    private func gbEnergyChart(compact: Bool) -> some View {
+        let pts = runner.stitchedGBEnergyPoints
+        return Group {
+            if pts.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "chart.xyaxis.line")
+                        .font(.system(size: 30))
+                        .foregroundColor(AppTheme.textSecondary.opacity(0.5))
+                    Text("No GB energy sweep data yet. Add a 'GB Energy Sweep γ_GB(Δθ)' stage and run it.")
+                        .font(.callout)
+                        .foregroundColor(AppTheme.textSecondary)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                let yVals = pts.map { useInteriorGBGauge ? $0.gbEnergyInterior : $0.gbEnergyTotal }
+                let xDom = computeXDomain(values: pts.map(\.misorientationDeg))
+                let yDom = computeYDomain(values: yVals)
+                Chart {
+                    ForEach(pts) { pt in
+                        let gy = useInteriorGBGauge ? pt.gbEnergyInterior : pt.gbEnergyTotal
+                        LineMark(
+                            x: .value("Δθ (°)", pt.misorientationDeg),
+                            y: .value("γ_GB", gy)
+                        )
+                        .foregroundStyle(Color(red: 0.13, green: 0.64, blue: 0.38))
+                        .lineStyle(StrokeStyle(lineWidth: 2.0))
+
+                        PointMark(
+                            x: .value("Δθ (°)", pt.misorientationDeg),
+                            y: .value("γ_GB", gy)
+                        )
+                        .foregroundStyle(pt.sigma > 0 && pt.sigma <= 25 ? Color.orange : Color(red: 0.13, green: 0.64, blue: 0.38))
+                        .symbolSize(pt.sigma > 0 && pt.sigma <= 25 ? 52 : 30)
+                        .annotation(position: .top) {
+                            if pt.sigma > 0 && pt.sigma <= 25 {
+                                Text("Σ\(pt.sigma)")
+                                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                    .foregroundColor(AppTheme.textSecondary)
+                            }
+                        }
+                    }
+                }
+                .chartXScale(domain: xDom)
+                .chartYScale(domain: yDom)
+                .chartXAxisLabel("Misorientation Angle Δθ (°)")
+                .chartYAxisLabel(useInteriorGBGauge ? "γ_GB (Interior Gauge)" : "γ_GB (Total E / L_GB)")
+                .chartOverlay { proxy in
+                    GeometryReader { geo in
+                        Rectangle()
+                            .fill(.clear)
+                            .contentShape(Rectangle())
+                            .onTapGesture { loc in
+                                guard let anchor = proxy.plotFrame else { return }
+                                let pf = geo[anchor]
+                                guard let angle: Double = proxy.value(atX: loc.x - pf.origin.x),
+                                      let nearest = pts.min(by: { abs($0.misorientationDeg - angle) < abs($1.misorientationDeg - angle) }),
+                                      !nearest.relaxedVTKPath.isEmpty else { return }
+                                let u = URL(fileURLWithPath: nearest.relaxedVTKPath)
+                                requestedVTKURL = u
+                                requestedAutoPlay = false
+                                requestedJumpToken += 1
+                            }
+                    }
+                }
+                .padding(compact ? 12 : 16)
+            }
+        }
+    }
+
+    // MARK: - Scrubbing & VTK Browser
 
     private func scrubCurve(
         at location: CGPoint,
@@ -434,7 +1069,7 @@ public struct StitchedResultsView: View {
         let targetY: Double? = proxy.value(atY: ry)
         let nearest: (frame: CrossStageVTKFrame, point: StitchedCurvePoint)?
 
-        if xAxis == .signedAlpha, let ty = targetY {
+        if (xAxis == .signedAlpha || xAxis == .effectiveStrain), let ty = targetY {
             let xs = markers.map { xValue($0.point) }
             let ys = markers.map { yValue($0.point) }
             let spanX = max(1e-9, (xs.max() ?? 1) - (xs.min() ?? 0))
@@ -541,10 +1176,6 @@ public struct StitchedResultsView: View {
         }
     }
 
-    private func fmt(_ v: Double, _ decimals: Int) -> String {
-        String(format: "%.\(decimals)f", locale: Locale(identifier: "en_US_POSIX"), v)
-    }
-
     private var analysisSummaryView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
@@ -565,7 +1196,7 @@ public struct StitchedResultsView: View {
                                 Text(st.name)
                                     .font(.system(size: 12.5, weight: .semibold))
                                 if let l = minLam {
-                                    Text(String(format: "Lowest eigenvalue λ_min = %.4e", l))
+                                    Text(String(format: "Lowest eigenvalue λ_min = %.4e", locale: Locale(identifier: "en_US_POSIX"), l))
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundColor(l <= 0 ? AppTheme.statusError : AppTheme.statusDone)
                                 } else {
@@ -591,27 +1222,67 @@ public struct StitchedResultsView: View {
         }
     }
 
+    // MARK: - Helpers
+
     private var xAxisLabel: String {
         switch xAxis {
-        case .cumulativeAlpha: return "Cumulative Loading Path Σ|Δα|"
-        case .signedAlpha: return "Signed Loading Parameter α"
+        case .signedAlpha: return "Loading Parameter α"
+        case .cumulativeAlpha: return "Cumulative Path Σ|Δα|"
+        case .effectiveStrain: return "Conjugate Strain ε"
         case .step: return "Global Step Index"
+        }
+    }
+
+    private var currentYLabel: String {
+        switch metric {
+        case .stress: return stressComponent.shortLabel
+        case .energy: return showElasticEnergy ? "Elastic Energy E_el" : "Total Energy E"
+        case .eigenvalue: return showBoxEigenvalue ? "λ_box" : "λ_min(K)"
+        case .rotation: return "Rotation ω (°)"
+        case .dislocationCore: return "Core E / σ"
+        case .gbEnergy: return "γ_GB"
         }
     }
 
     private func xValue(_ pt: StitchedCurvePoint) -> Double {
         switch xAxis {
-        case .cumulativeAlpha: return pt.cumulativeAlpha
         case .signedAlpha: return pt.alpha
+        case .cumulativeAlpha: return pt.cumulativeAlpha
+        case .effectiveStrain: return pt.effectiveStrain
         case .step: return Double(pt.globalIndex)
+        }
+    }
+
+    private func eigenX(_ item: StitchedEigenPoint) -> Double {
+        switch xAxis {
+        case .signedAlpha: return item.point.alpha
+        case .cumulativeAlpha: return item.cumulativeAlpha
+        case .effectiveStrain: return item.point.strain ?? item.point.alpha
+        case .step: return Double(item.point.iteration)
         }
     }
 
     private func yValue(_ pt: StitchedCurvePoint) -> Double {
         switch metric {
-        case .stress: return pt.postStress
-        case .energy: return pt.postEnergy
-        case .indenterLoad: return pt.indenterLoad
+        case .stress: return pt.value(for: stressComponent)
+        case .energy: return showElasticEnergy ? (pt.elasticEnergy ?? pt.postEnergy) : pt.postEnergy
+        default: return pt.postStress
+        }
+    }
+
+    private func fmtDec(_ v: Double) -> String {
+        DoubleField.formatDecimal(v)
+    }
+
+    private func fmtCompact(_ v: Double) -> String {
+        abs(v) >= 100 ? String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), v) : DoubleField.formatDecimal(v)
+    }
+
+    private func exportCSVPanel(filename: String, write: (URL) throws -> Void) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = filename
+        if panel.runModal() == .OK, let url = panel.url {
+            try? write(url)
         }
     }
 }

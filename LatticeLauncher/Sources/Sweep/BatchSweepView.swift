@@ -226,10 +226,11 @@ public struct BatchSweepView: View {
                     miniInt("N", value: Binding(get: { count }, set: { axis.spec.wrappedValue = .linearRange(min: lo, max: hi, count: max(1, $0)) }))
                 }
             case .explicitValues(let vals):
-                TextField("1, 2, 5", text: Binding(
-                    get: { vals.map { String(format: "%g", $0) }.joined(separator: ", ") },
+                TextField("0.001, 0.002, 0.005", text: Binding(
+                    get: { vals.map { DoubleField.formatDecimal($0) }.joined(separator: ", ") },
                     set: { text in
-                        let parsed = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                        let sep: Character = text.contains(";") ? ";" : ","
+                        let parsed = text.split(separator: sep).compactMap { DoubleField.parseDecimal(String($0)) }
                         axis.spec.wrappedValue = .explicitValues(parsed)
                     }
                 ))

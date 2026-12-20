@@ -7,11 +7,16 @@ public struct StageInspectorView: View {
     @Binding var scheme: WorkflowScheme
     let selection: SchemeOutlineSelection
     @ObservedObject var runner: WorkflowRunner
+    @ObservedObject var legacyConfig: SimulationConfig
+    @ObservedObject var previewManager: StiffnessStudyManager
     let validationIssues: [StageValidationIssue]
     let onRevealRunFolder: () -> Void
     let onExportStitchedCSV: () -> Void
     let onOpenStiffnessTab: () -> Void
     let onOpenAcousticTab: () -> Void
+    let onSwitchToFEMMesh: () -> Void
+
+    @State private var expandedRuleIDs: Set<String> = []
 
     public var body: some View {
         ScrollView {
@@ -70,13 +75,36 @@ public struct StageInspectorView: View {
                         doubleField("β", value: $scheme.specimen.beta)
                         doubleField("Bulk K", value: $scheme.specimen.bulkK)
                     }
+                    HStack(spacing: 6) {
+                        Button("Square (β=-0.25)") {
+                            scheme.specimen.latticeSymmetry = .square
+                            scheme.specimen.beta = -0.25
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        Button("Triangular (β=4.0)") {
+                            scheme.specimen.latticeSymmetry = .triangular
+                            scheme.specimen.beta = 4.0
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
                 }
                 if scheme.specimen.latticeSymmetry == .triangular && scheme.specimen.potentialMode != .zanzotto {
                     Toggle("Triangular Reference Frame", isOn: $scheme.specimen.triangularReference)
                         .controlSize(.small)
                 }
 
-                intField("Random Seed", value: $scheme.specimen.seed, range: 0...999_999)
+                HStack(alignment: .bottom, spacing: 6) {
+                    intField("Random Seed", value: $scheme.specimen.seed, range: 0...999_999)
+                    Button {
+                        scheme.specimen.seed = Int.random(in: 1...999_999)
+                    } label: {
+                        Label("Random", systemImage: "dice")
+                    }
+                    .controlSize(.small)
+                    .help("Pick a random seed")
+                }
             }
             .proCard()
 
@@ -150,19 +178,84 @@ public struct StageInspectorView: View {
                 Toggle("Rotate Lattice", isOn: $scheme.specimen.useRotation)
                     .controlSize(.small)
                 if scheme.specimen.useRotation {
-                    doubleField("Rotation (°)", value: $scheme.specimen.rotationAngle)
                     if scheme.specimen.isPeriodicBase {
-                        HStack {
-                            intField("m", value: $scheme.specimen.cslM, range: 1...40)
-                            intField("n", value: $scheme.specimen.cslN, range: 0...40)
+                        let cslOptions = CSLAngleOption.allowedAngles(for: scheme.specimen.latticeSymmetry)
+                        let selectedID = "\(scheme.specimen.cslM)_\(scheme.specimen.cslN)"
+                        Picker("CSL Angle", selection: Binding(
+                            get: { cslOptions.contains(where: { $0.id == selectedID }) ? selectedID : (cslOptions.first?.id ?? selectedID) },
+                            set: { newID in
+                                if let opt = cslOptions.first(where: { $0.id == newID }) {
+                                    scheme.specimen.cslM = opt.m
+                                    scheme.specimen.cslN = opt.n
+                                    scheme.specimen.rotationAngle = opt.theta_deg
+                                    updateSpecimenCSLSupercell()
+                                }
+                            }
+                        )) {
+                            ForEach(cslOptions) { opt in
+                                Text(opt.displayName).tag(opt.id)
+                            }
                         }
-                        HStack {
-                            intField("kx", value: $scheme.specimen.cslKx, range: 1...40)
-                            intField("ky", value: $scheme.specimen.cslKy, range: 1...40)
+                        .controlSize(.small)
+
+                        Toggle("Auto-scale Supercell", isOn: $scheme.specimen.autoScaleSupercell)
+                            .controlSize(.small)
+                            .onChange(of: scheme.specimen.autoScaleSupercell) { _, on in
+                                if on { updateSpecimenCSLSupercell() }
+                            }
+
+                        if !scheme.specimen.autoScaleSupercell {
+                            HStack {
+                                intField("m", value: $scheme.specimen.cslM, range: 1...40)
+                                intField("n", value: $scheme.specimen.cslN, range: 0...40)
+                            }
+                            HStack {
+                                intField("kx", value: $scheme.specimen.cslKx, range: 1...40)
+                                intField("ky", value: $scheme.specimen.cslKy, range: 1...40)
+                            }
                         }
+                        let activeOpt = cslOptions.first(where: { $0.m == scheme.specimen.cslM && $0.n == scheme.specimen.cslN }) ?? cslOptions.first
+                        if let opt = activeOpt {
+                            Text("≈ \(scheme.specimen.cslKx * scheme.specimen.cslKy * opt.atoms_cell) atoms (K = \(scheme.specimen.cslKx)×\(scheme.specimen.cslKy))")
+                                .font(.caption2.monospaced())
+                                .foregroundColor(AppTheme.textSecondary)
+                        }
+                    } else {
+                        doubleField("Rotation (°)", value: $scheme.specimen.rotationAngle)
                     }
                 }
             }
+            .proCard()
+
+            DisclosureGroup("Shape, Cutouts & Presets") {
+                GeometryBuilderView(
+                    config: legacyConfig,
+                    previewManager: previewManager,
+                    displayMode: .inspectorShapeAndCutouts,
+                    onSwitchToCarvedMesh: onSwitchToFEMMesh
+                )
+                .padding(.top, 8)
+            }
+            .font(.system(size: 11.5, weight: .semibold))
+            .proCard()
+
+            DisclosureGroup("Microstructure & Grain Boundaries") {
+                GeometryBuilderView(
+                    config: legacyConfig,
+                    previewManager: previewManager,
+                    displayMode: .inspectorMicrostructure,
+                    onSwitchToCarvedMesh: onSwitchToFEMMesh
+                )
+                .padding(.top, 8)
+            }
+            .font(.system(size: 11.5, weight: .semibold))
+            .proCard()
+
+            DisclosureGroup("Default Specimen Boundary Rules (\(scheme.specimen.geometry.boundary_rules.count))") {
+                boundaryRulesEditor(rules: $scheme.specimen.geometry.boundary_rules)
+                    .padding(.top, 8)
+            }
+            .font(.system(size: 11.5, weight: .semibold))
             .proCard()
 
             VStack(alignment: .leading, spacing: 8) {
@@ -212,6 +305,10 @@ public struct StageInspectorView: View {
             }
             .controlSize(.small)
             HStack {
+                intField("Eig Modes", value: $scheme.solverDefaults.eigModes, range: 1...20)
+                intField("Eig Vectors", value: $scheme.solverDefaults.eigVectors, range: 0...10)
+            }
+            HStack {
                 intField("OMP Threads", value: $scheme.solverDefaults.ompThreads, range: 1...128)
                 intField("BLAS Threads", value: $scheme.solverDefaults.blasThreads, range: 1...128)
             }
@@ -224,6 +321,24 @@ public struct StageInspectorView: View {
             Toggle("Save Surgery VTK", isOn: $scheme.solverDefaults.saveSurgeryVTK).controlSize(.small)
             Toggle("Trace Avalanches", isOn: $scheme.solverDefaults.traceAvalanche).controlSize(.small)
             Toggle("Compact Disk Output", isOn: $scheme.solverDefaults.compactOutput).controlSize(.small)
+            Divider()
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Base Output Directory (Optional)")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(AppTheme.textSecondary)
+                HStack(spacing: 6) {
+                    TextField("Default: workflow_runs/", text: $scheme.solverDefaults.customBaseOutputDirectory)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                    Button("Browse…") { pickBaseOutputDirectory() }
+                        .controlSize(.small)
+                }
+                if !scheme.solverDefaults.customBaseOutputDirectory.isEmpty {
+                    Button("Reset to Default") { scheme.solverDefaults.customBaseOutputDirectory = "" }
+                        .controlSize(.mini)
+                        .foregroundColor(AppTheme.textSecondary)
+                }
+            }
         }
     }
 
@@ -310,6 +425,10 @@ public struct StageInspectorView: View {
             indenterEditor(cfg: cfg) { updated in
                 scheme.stages[idx].kind = .nanoindentation(updated)
             }
+        case .staircaseShift(let cfg):
+            shiftEditor(cfg: cfg) { updated in
+                scheme.stages[idx].kind = .staircaseShift(updated)
+            }
         case .volterraPeierls(let cfg):
             volterraEditor(cfg: cfg) { updated in
                 scheme.stages[idx].kind = .volterraPeierls(updated)
@@ -317,6 +436,10 @@ public struct StageInspectorView: View {
         case .geometrySurgery(let cfg):
             surgeryEditor(cfg: cfg) { updated in
                 scheme.stages[idx].kind = .geometrySurgery(updated)
+            }
+        case .gbEnergySweep(let cfg):
+            gbSweepEditor(cfg: cfg) { updated in
+                scheme.stages[idx].kind = .gbEnergySweep(updated)
             }
         case .stiffnessSpectrum(let cfg):
             stiffnessEditor(cfg: cfg) { updated in
@@ -421,7 +544,55 @@ public struct StageInspectorView: View {
                 doubleField("Step Δσ", value: b.stressStep)
                 doubleField("Noise", value: b.noiseLevel)
             }
+            intField("Eig Every N", value: b.eigEvery, range: 0...1000)
+            Toggle("Eigenvalues at Avalanches", isOn: b.eigAtAvalanche).controlSize(.small)
             Toggle("Adaptive Remeshing", isOn: b.enableRemeshing).controlSize(.small)
+        }
+        .proCard()
+    }
+
+    private func shiftEditor(cfg: ShiftStageConfig, onUpdate: @escaping (ShiftStageConfig) -> Void) -> some View {
+        let b = Binding(get: { cfg }, set: onUpdate)
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("Staircase Shift Protocol (--shift)")
+            HStack {
+                doubleField("Amplitude (a₀)", value: b.amplitude)
+                doubleField("Step Δu (a₀)", value: b.stepSize)
+            }
+            Toggle("Perturb Initial Diagonal (-1e-7)", isOn: b.perturbMesh).controlSize(.small)
+            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing).controlSize(.small)
+            Text("Estimated schedule: \(cfg.estimatedTotalSteps) steps")
+                .font(.caption2.monospaced())
+                .foregroundColor(AppTheme.textSecondary)
+        }
+        .proCard()
+    }
+
+    private func gbSweepEditor(cfg: GBSweepStageConfig, onUpdate: @escaping (GBSweepStageConfig) -> Void) -> some View {
+        let b = Binding(get: { cfg }, set: onUpdate)
+        let count = cfg.candidates(for: scheme.specimen.latticeSymmetry).count
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("Bicrystal GB Energy Sweep γ_GB(Δθ)")
+            Toggle("Continuous Sweep (Read–Shockley)", isOn: b.continuousMode).controlSize(.small)
+            HStack {
+                doubleField("θ Min (°)", value: b.thetaMinDeg)
+                doubleField("θ Max (°)", value: b.thetaMaxDeg)
+            }
+            if cfg.continuousMode {
+                doubleField("Step Δθ (°)", value: b.deltaThetaStepDeg)
+                Toggle("Include Exact Low-Σ Cusps", isOn: b.includeExactCusps).controlSize(.small)
+            } else {
+                Toggle("Curated CSL Catalog Only", isOn: b.useCuratedCSLOnly).controlSize(.small)
+            }
+            Toggle("Auto Commensurate Box", isOn: b.autoCommensurateBox).controlSize(.small)
+            Toggle("Auto-scan Parallel Shift δ_∥", isOn: b.autoScanGBShift).controlSize(.small)
+            if cfg.autoScanGBShift {
+                intField("Shift Scan Steps", value: b.gbShiftScanSteps, range: 3...51)
+            }
+            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing).controlSize(.small)
+            Text("\(count) misorientation candidates scheduled")
+                .font(.caption2.monospaced())
+                .foregroundColor(AppTheme.textSecondary)
         }
         .proCard()
     }
@@ -490,12 +661,25 @@ public struct StageInspectorView: View {
                     doubleField("Core Shift (b)", value: b.coreShiftB)
                 }
                 doubleField("Cycle Amp (b)", value: b.cycleAmplitudeB)
+                HStack {
+                    doubleField("σ_xx", value: b.cylinderSigmaXX)
+                    doubleField("σ_yy", value: b.cylinderSigmaYY)
+                }
                 Toggle("Step Remesh", isOn: b.stepRemesh).controlSize(.small)
-                Toggle("Average Stress", isOn: b.averageStress).controlSize(.small)
+                Toggle("Average Stress Inside R_free", isOn: b.averageStress).controlSize(.small)
+            } else if cfg.relaxMacroStress {
+                HStack {
+                    doubleField("Stress Tol", value: b.stressTol)
+                    intField("Max Macro Iters", value: b.maxMacroIters, range: 1...200)
+                }
             }
             Toggle("Export Full Mesh", isOn: b.exportFullMesh).controlSize(.small)
             Toggle("Relax Macro Stress", isOn: b.relaxMacroStress).controlSize(.small)
             Toggle("Enable Remeshing", isOn: b.enableRemeshing).controlSize(.small)
+            HStack {
+                intField("Core Eig Every N", value: b.eigEvery, range: 0...1000)
+                Toggle("At Avalanches", isOn: b.eigAtAvalanche).controlSize(.small)
+            }
             Toggle("Dislocation Dipole", isOn: b.dipoleEnabled).controlSize(.small)
             if cfg.dipoleEnabled {
                 HStack {
@@ -604,39 +788,178 @@ public struct StageInspectorView: View {
 
     private func boundaryRulesEditor(rules: Binding<[BoundaryZoneRuleModel]>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
+            // 1-Click BC templates
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    bcTemplateButton("Simple Shear") {
+                        rules.wrappedValue = [
+                            BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: 2.0),
+                            BoundaryZoneRuleModel(region: .top, kind: .affine, thickness_a0: 2.0, affine_mode: "simple_shear_x")
+                        ]
+                    }
+                    bcTemplateButton("Uniaxial Y") {
+                        rules.wrappedValue = [
+                            BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: 2.0),
+                            BoundaryZoneRuleModel(region: .top, kind: .affine, thickness_a0: 2.0, affine_mode: "uniaxial_y")
+                        ]
+                    }
+                    bcTemplateButton("Pure Bending") {
+                        rules.wrappedValue = [
+                            BoundaryZoneRuleModel(region: .outerPerimeter, kind: .affine, thickness_a0: 2.0, affine_mode: "bending", normal_ratio: 0.3)
+                        ]
+                    }
+                    bcTemplateButton("LEFM Mode I") {
+                        rules.wrappedValue = [
+                            BoundaryZoneRuleModel(region: .outerPerimeter, kind: .affine, thickness_a0: 2.0, affine_mode: "k_field_mode1", normal_ratio: 0.3)
+                        ]
+                    }
+                    bcTemplateButton("Dead Load") {
+                        rules.wrappedValue = [
+                            BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: 2.0),
+                            BoundaryZoneRuleModel(region: .top, kind: .traction, thickness_a0: 2.0, tx: 1.0, ty: 0.0)
+                        ]
+                    }
+                }
+            }
+
             ForEach(rules) { $rule in
-                HStack(spacing: 6) {
-                    Picker("", selection: $rule.region) {
-                        ForEach(BoundaryRegionSelector.allCases) { reg in
-                            Text(reg.rawValue).tag(reg)
+                let isExpanded = expandedRuleIDs.contains(rule.id)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 5) {
+                        Toggle("", isOn: $rule.enabled)
+                            .labelsHidden()
+                            .toggleStyle(.checkbox)
+                            .controlSize(.mini)
+                        Picker("", selection: $rule.region) {
+                            ForEach(BoundaryRegionSelector.allCases) { reg in
+                                Text(reg.rawValue).tag(reg)
+                            }
                         }
-                    }
-                    .labelsHidden()
-                    .controlSize(.mini)
-                    Picker("", selection: $rule.kind) {
-                        ForEach(BoundaryConditionKindModel.allCases) { k in
-                            Text(k.shortBadge).tag(k)
+                        .labelsHidden()
+                        .controlSize(.mini)
+                        Picker("", selection: $rule.kind) {
+                            ForEach(BoundaryConditionKindModel.allCases) { k in
+                                Text(k.shortBadge).tag(k)
+                            }
                         }
+                        .labelsHidden()
+                        .controlSize(.mini)
+                        Button {
+                            if isExpanded { expandedRuleIDs.remove(rule.id) } else { expandedRuleIDs.insert(rule.id) }
+                        } label: {
+                            Image(systemName: isExpanded ? "chevron.down" : "slider.horizontal.3")
+                                .font(.system(size: 10))
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Edit rule parameters")
+                        Button {
+                            rules.wrappedValue.removeAll { $0.id == rule.id }
+                            expandedRuleIDs.remove(rule.id)
+                        } label: {
+                            Image(systemName: "minus.circle")
+                                .foregroundColor(AppTheme.statusError)
+                        }
+                        .buttonStyle(.borderless)
                     }
-                    .labelsHidden()
-                    .controlSize(.mini)
-                    Button {
-                        rules.wrappedValue.removeAll { $0.id == rule.id }
-                    } label: {
-                        Image(systemName: "minus.circle")
-                            .foregroundColor(AppTheme.statusError)
+
+                    if isExpanded {
+                        VStack(alignment: .leading, spacing: 5) {
+                            if rule.region == .customBox {
+                                HStack {
+                                    doubleField("x min", value: $rule.box_x_min)
+                                    doubleField("x max", value: $rule.box_x_max)
+                                }
+                                HStack {
+                                    doubleField("y min", value: $rule.box_y_min)
+                                    doubleField("y max", value: $rule.box_y_max)
+                                }
+                            } else {
+                                doubleField("Strip Thickness (a₀)", value: $rule.thickness_a0)
+                            }
+
+                            switch rule.kind {
+                            case .fixed:
+                                HStack {
+                                    Toggle("Lock ux", isOn: $rule.lock_x).controlSize(.mini)
+                                    Toggle("Lock uy", isOn: $rule.lock_y).controlSize(.mini)
+                                }
+                            case .prescribed:
+                                HStack {
+                                    Toggle("Lock ux", isOn: $rule.lock_x).controlSize(.mini)
+                                    Toggle("Lock uy", isOn: $rule.lock_y).controlSize(.mini)
+                                }
+                                HStack {
+                                    doubleField("ux / Ly", value: $rule.ux)
+                                    doubleField("uy / Ly", value: $rule.uy)
+                                }
+                            case .traction:
+                                Picker("Dead Load", selection: $rule.traction_mode) {
+                                    Text("Cartesian t = α·(tx, ty)").tag("cartesian")
+                                    Text("Pressure Pull (+α·n)").tag("radial_outward")
+                                    Text("Pressure Push (−α·n)").tag("radial_inward")
+                                    Text("Rim Shear (α·θ̂)").tag("circumferential_shear")
+                                }
+                                .controlSize(.mini)
+                                if rule.traction_mode == "cartesian" {
+                                    HStack {
+                                        doubleField("tx", value: $rule.tx)
+                                        doubleField("ty", value: $rule.ty)
+                                    }
+                                }
+                            case .forceGrip:
+                                HStack {
+                                    doubleField("tx", value: $rule.tx)
+                                    doubleField("ty", value: $rule.ty)
+                                }
+                                HStack {
+                                    Toggle("Hold ux", isOn: $rule.lock_x).controlSize(.mini)
+                                    Toggle("Hold uy", isOn: $rule.lock_y).controlSize(.mini)
+                                }
+                            case .affine:
+                                Picker("Affine Mode", selection: $rule.affine_mode) {
+                                    Text("Simple Shear X").tag("simple_shear_x")
+                                    Text("Simple Shear Y").tag("simple_shear_y")
+                                    Text("Uniaxial Y").tag("uniaxial_y")
+                                    Text("Uniaxial X").tag("uniaxial_x")
+                                    Text("Pure Shear").tag("pure_shear")
+                                    Text("Radial Outward (+ε_r)").tag("radial_outward")
+                                    Text("Radial Inward (−ε_r)").tag("radial_inward")
+                                    Text("Circumferential Shear").tag("circumferential_shear")
+                                    Text("Biaxial").tag("biaxial")
+                                    Text("Torsion").tag("torsion")
+                                    Text("Pure Bending").tag("bending")
+                                    Text("LEFM Mode I").tag("k_field_mode1")
+                                    Text("LEFM Mode II").tag("k_field_mode2")
+                                    Text("Combined Shear+Normal").tag("combined_shear_normal")
+                                }
+                                .controlSize(.mini)
+                                doubleField("Normal Ratio / ν", value: $rule.normal_ratio)
+                            case .free, .rollerX, .rollerY:
+                                EmptyView()
+                            }
+                        }
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(AppTheme.elevatedSurface.opacity(0.45)))
                     }
-                    .buttonStyle(.borderless)
                 }
             }
             Button {
-                rules.wrappedValue.append(BoundaryZoneRuleModel(region: .top, kind: .affine, thickness_a0: 2.0))
+                let r = BoundaryZoneRuleModel(region: .top, kind: .affine, thickness_a0: 2.0)
+                rules.wrappedValue.append(r)
+                expandedRuleIDs.insert(r.id)
             } label: {
                 Label("Add Rule", systemImage: "plus.circle")
                     .font(.caption)
             }
             .buttonStyle(.borderless)
         }
+    }
+
+    private func bcTemplateButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .fixedSize()
     }
 
     // MARK: Results Inspector
@@ -796,5 +1119,25 @@ public struct StageInspectorView: View {
         if panel.runModal() == .OK, let url = panel.url {
             scheme.specimen.initialCheckpointPath = url.path
         }
+    }
+
+    private func pickBaseOutputDirectory() {
+        let panel = NSOpenPanel()
+        panel.title = "Select Base Output Folder for Workflow Runs"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            scheme.solverDefaults.customBaseOutputDirectory = url.path
+        }
+    }
+
+    private func updateSpecimenCSLSupercell() {
+        guard scheme.specimen.autoScaleSupercell else { return }
+        let allowed = CSLAngleOption.allowedAngles(for: scheme.specimen.latticeSymmetry)
+        let opt = allowed.first(where: { $0.m == scheme.specimen.cslM && $0.n == scheme.specimen.cslN }) ?? allowed[0]
+        scheme.specimen.cslKx = max(1, Int(round(Double(scheme.specimen.nx) / opt.Lx_ratio)))
+        scheme.specimen.cslKy = max(1, Int(round(Double(scheme.specimen.ny) / opt.Ly_ratio)))
     }
 }

@@ -228,6 +228,10 @@ public struct SchemeOutlineView: View {
                 Image(systemName: "xmark.octagon.fill")
                     .font(.system(size: 11))
                     .foregroundColor(AppTheme.statusError)
+            case .stopped:
+                Image(systemName: "stop.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundColor(AppTheme.statusWarning)
             case .skipped:
                 Image(systemName: "forward.circle")
                     .font(.system(size: 11))
@@ -248,6 +252,7 @@ public struct SchemeOutlineView: View {
         if case .running = state { return state.statusLabel }
         if case .completed = state { return state.statusLabel }
         if case .failed = state { return state.statusLabel }
+        if case .stopped = state { return state.statusLabel }
         switch stage.kind {
         case .equilibrateRelax:
             return "Equilibrate at α = 0"
@@ -257,10 +262,14 @@ public struct SchemeOutlineView: View {
             return String(format: "%@: %.3f → %.3f", c.preset, c.stressStart, c.stressEnd)
         case .nanoindentation(let c):
             return String(format: "d: %.1f→%.1f a₀, Δx=%.1f", c.startDepthA0, c.endDepthA0, c.lateralStrokeA0)
+        case .staircaseShift(let c):
+            return "amp \(DoubleField.formatDecimal(c.amplitude)) a₀ · \(c.estimatedTotalSteps) steps"
         case .volterraPeierls(let c):
             return String(format: "R=%.0f a₀ · %@", c.rFreeA0, c.loadMode.rawValue)
         case .geometrySurgery(let c):
             return "Carve \(c.cutout.type.rawValue)"
+        case .gbEnergySweep(let c):
+            return "\(c.candidates(for: scheme.specimen.latticeSymmetry).count) angles · \(DoubleField.formatDecimal(c.thetaMinDeg))–\(DoubleField.formatDecimal(c.thetaMaxDeg))°"
         case .stiffnessSpectrum(let c):
             return c.evaluateOnUpstreamCheckpoint ? "From checkpoint" : "α sweep"
         case .acousticStudy(let c):
@@ -300,9 +309,11 @@ public struct SchemeOutlineView: View {
             Button { appendStage("strain") } label: { Label("Strain Load (incl. Bending / K-Field)", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
             Button { appendStage("stress") } label: { Label("Stress / Force Control", systemImage: "arrow.up.and.down.and.arrow.left.and.right") }
             Button { appendStage("indent") } label: { Label("Nanoindentation (Load / Scratch / Unload)", systemImage: "arrow.down.to.line.compact") }
+            Button { appendStage("shift") } label: { Label("Staircase Shift (--shift)", systemImage: "stairs") }
             Button { appendStage("peierls") } label: { Label("Volterra Dislocation / Peierls", systemImage: "circle.dotted") }
         }
         Section("Analysis & Studies") {
+            Button { appendStage("gb_sweep") } label: { Label("GB Energy Sweep γ_GB(Δθ)", systemImage: "chart.xyaxis.line") }
             Button { appendStage("stiffness") } label: { Label("Stiffness Eigenmodes K(α)", systemImage: "point.3.filled.connected.trianglepath.dotted") }
             Button { appendStage("acoustic") } label: { Label("Acoustic Stability Analysis", systemImage: "waveform.path.ecg") }
         }

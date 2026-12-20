@@ -221,4 +221,219 @@ public enum SchemeTemplates {
             ]
         )
     }
+
+    /// Maps every legacy `SampleExperimentPreset` (Menu Bar + Tour Gallery) directly into a native `WorkflowScheme`.
+    public static func fromPreset(_ preset: SampleExperimentPreset) -> (scheme: WorkflowScheme, openPreview: Bool) {
+        switch preset {
+        case .homogeneousShearAvalanches:
+            var spec = SpecimenDefinition()
+            spec.nx = 100; spec.ny = 100
+            spec.latticeSymmetry = .square
+            spec.potentialMode = .zanzotto
+            spec.beta = -0.25; spec.bulkK = 5.0
+            spec.boundaryRegime = .periodic
+            let s = WorkflowScheme(
+                name: "Homogeneous PBC Shear + Avalanches",
+                notes: "100×100 periodic square crystal sheared past yield with adaptive Delaunay remeshing.",
+                specimen: spec,
+                stages: [
+                    WorkflowStage(
+                        name: "Simple Shear (0 → 0.20)",
+                        kind: .strainLoad(StrainLoadStageConfig(alphaStart: 0.0, alphaEnd: 0.20, stepSize: 0.0005, enableRemeshing: true, noiseLevel: 0.04))
+                    )
+                ]
+            )
+            return (s, false)
+
+        case .periodicDislocations6D:
+            var spec = SpecimenDefinition()
+            spec.nx = 100; spec.ny = 100
+            spec.latticeSymmetry = .square
+            spec.potentialMode = .zanzotto
+            spec.beta = -0.25; spec.bulkK = 5.0
+            spec.boundaryRegime = .periodic
+            spec.geometry.enabled = true
+            spec.geometry.outer_shape = .rectangle
+            spec.geometry.microstructure.mode = .periodicDislocations
+            spec.geometry.microstructure.dislocation_pair_count = 3
+            spec.geometry.microstructure.dislocation_layout = DislocationLayoutPreset.equispacedRandomSigns.rawValue
+            spec.geometry.microstructure.regeneratePeriodicDislocations(nx: 100, ny: 100)
+            let s = WorkflowScheme(
+                name: "Periodic Dislocations (6D)",
+                notes: "100×100 periodic torus with 3 opposite-sign dislocation pairs (net b = 0).",
+                specimen: spec,
+                stages: [
+                    WorkflowStage(
+                        name: "Core Relaxation (α = 0)",
+                        kind: .equilibrateRelax(RelaxStageConfig(useZeroStressPBC: true, maxRemeshPasses: 5, enableRemeshing: false))
+                    ),
+                    WorkflowStage(
+                        name: "PBC Shear (0 → 0.10)",
+                        kind: .strainLoad(StrainLoadStageConfig(alphaStart: 0.0, alphaEnd: 0.10, stepSize: 0.0005, enableRemeshing: false, noiseLevel: 0.0))
+                    )
+                ]
+            )
+            return (s, true)
+
+        case .periodicDislocations60D:
+            var spec = SpecimenDefinition()
+            spec.nx = 240; spec.ny = 240
+            spec.latticeSymmetry = .square
+            spec.potentialMode = .zanzotto
+            spec.beta = -0.25; spec.bulkK = 5.0
+            spec.boundaryRegime = .periodic
+            spec.geometry.enabled = true
+            spec.geometry.outer_shape = .rectangle
+            spec.geometry.microstructure.mode = .periodicDislocations
+            spec.geometry.microstructure.dislocation_pair_count = 30
+            spec.geometry.microstructure.dislocation_layout = DislocationLayoutPreset.equispacedRandomSigns.rawValue
+            spec.geometry.microstructure.regeneratePeriodicDislocations(nx: 240, ny: 240)
+            let s = WorkflowScheme(
+                name: "Periodic Dislocations (60D)",
+                notes: "240×240 periodic torus with 30 opposite-sign dislocation pairs (net b = 0).",
+                specimen: spec,
+                stages: [
+                    WorkflowStage(
+                        name: "Core Relaxation (α = 0)",
+                        kind: .equilibrateRelax(RelaxStageConfig(useZeroStressPBC: true, maxRemeshPasses: 5, enableRemeshing: false))
+                    ),
+                    WorkflowStage(
+                        name: "PBC Shear (0 → 0.10)",
+                        kind: .strainLoad(StrainLoadStageConfig(alphaStart: 0.0, alphaEnd: 0.10, stepSize: 0.0005, enableRemeshing: false, noiseLevel: 0.0))
+                    )
+                ]
+            )
+            return (s, true)
+
+        case .sigma5SymmetricTiltGB:
+            let match = CSLRationalizer.makeMatch(m: 3, n: 1)
+            let boxN = match.commensurateSize(periods: 30)
+            var spec = SpecimenDefinition()
+            spec.nx = boxN; spec.ny = boxN
+            spec.latticeSymmetry = .square
+            spec.potentialMode = .zanzotto
+            spec.beta = -0.25; spec.bulkK = 5.0
+            spec.boundaryRegime = .finite
+            spec.geometry.enabled = true
+            spec.geometry.outer_shape = .rectangle
+            spec.geometry.microstructure.mode = .bicrystal
+            spec.geometry.microstructure.gb_angle_deg = 0.0
+            spec.geometry.microstructure.theta1_deg = -match.halfAngleDeg
+            spec.geometry.microstructure.theta2_deg = match.halfAngleDeg
+            spec.geometry.microstructure.min_seam_distance_a0 = match.recommendedDMinA0
+            spec.geometry.microstructure.gb_normal_gap_a0 = match.recommendedGapA0
+            spec.geometry.primary_stress_component = "sigma_xy"
+            let rules: [BoundaryZoneRuleModel] = [
+                BoundaryZoneRuleModel(region: .left, kind: .fixed, thickness_a0: 2.0),
+                BoundaryZoneRuleModel(region: .right, kind: .prescribed, thickness_a0: 2.0, ux: 0.0, uy: 1.0, lock_x: true, lock_y: true),
+                BoundaryZoneRuleModel(region: .bottom, kind: .free, thickness_a0: 1.5),
+                BoundaryZoneRuleModel(region: .top, kind: .free, thickness_a0: 1.5)
+            ]
+            spec.geometry.boundary_rules = rules
+            let s = WorkflowScheme(
+                name: "Σ5 Symmetric Tilt Bicrystal GB",
+                notes: "Commensurate Σ5 (36.87°) symmetric tilt grain boundary relaxed at α = 0 then sheared along the GB plane.",
+                specimen: spec,
+                stages: [
+                    WorkflowStage(
+                        name: "Equilibrate GB (α = 0)",
+                        kind: .equilibrateRelax(RelaxStageConfig(useZeroStressPBC: false, maxRemeshPasses: 5, enableRemeshing: true, boundaryRules: rules, useCustomBoundaryRules: true))
+                    ),
+                    WorkflowStage(
+                        name: "Shear Along GB (0 → 0.12)",
+                        kind: .strainLoad(StrainLoadStageConfig(alphaStart: 0.0, alphaEnd: 0.12, stepSize: 0.0005, enableRemeshing: true, noiseLevel: 0.0, useCustomBCs: true, affineMode: "simple_shear_y", primaryStressComponent: "sigma_xy", boundaryRules: rules))
+                    )
+                ]
+            )
+            return (s, true)
+
+        case .gbEnergyReadShockleySweep:
+            var spec = SpecimenDefinition()
+            spec.nx = 95; spec.ny = 95
+            spec.latticeSymmetry = .square
+            spec.potentialMode = .zanzotto
+            spec.beta = -0.25; spec.bulkK = 5.0
+            spec.boundaryRegime = .finite
+            spec.geometry.enabled = true
+            spec.geometry.outer_shape = .rectangle
+            spec.geometry.microstructure.mode = .bicrystal
+            spec.geometry.microstructure.gb_angle_deg = 0.0
+            let s = WorkflowScheme(
+                name: "GB Energy Sweep γ_GB(Δθ)",
+                notes: "Automated Read–Shockley bicrystal misorientation sweep with commensurate boxes and low-Σ cusps.",
+                specimen: spec,
+                stages: [
+                    WorkflowStage(
+                        name: "γ_GB(Δθ) Sweep",
+                        kind: .gbEnergySweep(GBSweepStageConfig(continuousMode: true, thetaMinDeg: 0.0, thetaMaxDeg: 45.0, deltaThetaStepDeg: 2.5, includeExactCusps: true, autoCommensurateBox: true, enableRemeshing: true))
+                    )
+                ]
+            )
+            return (s, false)
+
+        case .nanoindentationCrystal:
+            var spec = SpecimenDefinition()
+            spec.nx = 100; spec.ny = 100
+            spec.latticeSymmetry = .square
+            spec.potentialMode = .zanzotto
+            spec.beta = -0.25; spec.bulkK = 5.0
+            spec.boundaryRegime = .finite
+            spec.geometry.enabled = true
+            spec.geometry.applyPreset(.nanoIndentation)
+            let s = WorkflowScheme(
+                name: "Nanoindentation Crystal",
+                notes: "Cylindrical kinematic indentation on a 100×100 square crystal free surface.",
+                specimen: spec,
+                stages: [
+                    WorkflowStage(
+                        name: "Indent (0 → 5 a₀)",
+                        kind: .nanoindentation(IndenterStageConfig(shape: .cylinder, contactMode: .kinematic, cx: 0.5, radiusA0: 25.0, startDepthA0: 0.0, endDepthA0: 5.0, lateralStrokeA0: 0.0, steps: 100, enableRemeshing: true, penaltyStiffness: 100.0, cushionSubsurface: true, cushionOffsetA0: 0.20, bottomClampThicknessA0: 2.5))
+                    )
+                ]
+            )
+            return (s, true)
+
+        case .plateWithHoleTension:
+            var spec = SpecimenDefinition()
+            spec.nx = 100; spec.ny = 100
+            spec.latticeSymmetry = .square
+            spec.potentialMode = .zanzotto
+            spec.beta = -0.25; spec.bulkK = 5.0
+            spec.boundaryRegime = .finite
+            spec.geometry.enabled = true
+            spec.geometry.applyPreset(.plateWithHoleTension)
+            let s = WorkflowScheme(
+                name: "Plate with Hole Tension",
+                notes: "Uniaxial tension of a 100×100 square plate with a centered circular hole.",
+                specimen: spec,
+                stages: [
+                    WorkflowStage(
+                        name: "Tension (0 → 0.12)",
+                        kind: .strainLoad(StrainLoadStageConfig(alphaStart: 0.0, alphaEnd: 0.12, stepSize: 0.0005, enableRemeshing: true, noiseLevel: 0.0, useCustomBCs: true, affineMode: "uniaxial_y", primaryStressComponent: "sigma_yy", boundaryRules: spec.geometry.boundary_rules))
+                    )
+                ]
+            )
+            return (s, true)
+
+        case .singleVolterraDislocation:
+            var spec = SpecimenDefinition()
+            spec.nx = 100; spec.ny = 100
+            spec.latticeSymmetry = .square
+            spec.potentialMode = .zanzotto
+            spec.beta = -0.25; spec.bulkK = 5.0
+            spec.boundaryRegime = .finite
+            let s = WorkflowScheme(
+                name: "Single Volterra Dislocation",
+                notes: "Relaxes a single Volterra/Stroh edge dislocation with macroscopic stress relaxation and core stability eigenvalues.",
+                specimen: spec,
+                stages: [
+                    WorkflowStage(
+                        name: "Core Relaxation + Eigenmodes",
+                        kind: .volterraPeierls(VolterraStageConfig(rFreeA0: 35.0, enableRemeshing: false, exportFullMesh: true, relaxMacroStress: true, loadMode: .none, eigEvery: 1))
+                    )
+                ]
+            )
+            return (s, false)
+        }
+    }
 }

@@ -159,12 +159,15 @@ struct ContentView: View {
     
     private func applyPreset(_ preset: SampleExperimentPreset, runNow: Bool = false) {
         appTab = .workflow
-        let openStudio = preset.apply(to: config)
-        inspectorStep = .crystal
-        navigate(to: openStudio ? .geometryStudio : .curve)
-        if runNow && !runner.status.isRunning {
-            navigate(to: .curve)
-            launchRun()
+        let (newScheme, openPreview) = SchemeTemplates.fromPreset(preset)
+        workflowScheme = newScheme
+        let target: String = runNow ? "results" : (openPreview ? "preview" : "results")
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .applyWorkflowPresetSelection, object: target)
+        }
+        if runNow && !workflowRunner.isRunning {
+            let baseDir = newScheme.solverDefaults.customBaseOutputDirectory
+            workflowRunner.runAll(scheme: newScheme, baseDirectory: baseDir.isEmpty ? nil : baseDir)
         }
     }
     
@@ -554,18 +557,22 @@ struct ContentView: View {
             case "split": appTab = .workflow; workspace = .split
             case "snapshots":
                 appTab = .workflow
-                if workspace == .specimen { workspace = .results }
-                resultsSub = .snapshots
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .focusWorkflowResultsTab, object: "snapshots")
+                }
             default: break
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openVTKFile)) { _ in
             appTab = .workflow
-            if workspace == .specimen { workspace = .results }
-            resultsSub = .snapshots
-            // Give the viewer a moment to appear, then ask it to show the open panel
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                NotificationCenter.default.post(name: .openVTKFilePanel, object: nil)
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .focusWorkflowResultsTab, object: "openVTK")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openWorkflowVTKPicker)) { _ in
+            appTab = .workflow
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .focusWorkflowResultsTab, object: "openVTK")
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .toggleConsoleDrawer)) { _ in

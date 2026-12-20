@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Compiled Stage Job Specification
 
-public struct CompiledStageJob: Identifiable, Equatable {
+public struct CompiledStageJob: Identifiable, Equatable, Sendable {
     public var id: UUID { stageID }
     public let stageID: UUID
     public let stageIndex: Int
@@ -35,6 +35,7 @@ public enum SchemeCompiler {
 
         let compact = compactOverride ?? s.solverDefaults.compactOutput
         let spec = s.specimen
+        let effectiveNy = (spec.latticeSymmetry == .triangular && spec.ny % 2 != 0) ? spec.ny + 1 : spec.ny
         let enabledStages = s.stages.filter(\.isEnabled)
         var jobs: [CompiledStageJob] = []
         var upstreamCheckpoint: String? = spec.initialCheckpointPath.isEmpty ? nil : spec.initialCheckpointPath
@@ -93,7 +94,7 @@ public enum SchemeCompiler {
 
             switch stage.kind {
             case .equilibrateRelax(let cfg):
-                args = ["\(spec.nx)", "\(spec.ny)", "positive", "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
+                args = ["\(spec.nx)", "\(effectiveNy)", "positive", "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
                 if let chk = useUpstream {
                     args.append("--init-from-checkpoint=\(chk)")
                     args.append("--reanchor-reference=\(stage.handoff.reanchorReference ? 1 : 0)")
@@ -136,7 +137,7 @@ public enum SchemeCompiler {
                 let signedStep = (cfg.alphaEnd >= cfg.alphaStart) ? magStep : -magStep
                 let useNegMode = (useUpstream == nil && abs(cfg.alphaStart) < 1e-12 && cfg.alphaEnd < 0)
                 let modeStr = useNegMode ? "negative" : "positive"
-                args = ["\(spec.nx)", "\(spec.ny)", modeStr, "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
+                args = ["\(spec.nx)", "\(effectiveNy)", modeStr, "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
                 if let chk = useUpstream {
                     args.append("--init-from-checkpoint=\(chk)")
                     args.append("--reanchor-reference=\(stage.handoff.reanchorReference ? 1 : 0)")
@@ -155,6 +156,10 @@ public enum SchemeCompiler {
                 if cfg.maxAvalanches > 0 { args.append("--max-avalanches=\(cfg.maxAvalanches)") }
                 if cfg.eigEvery > 0 { args.append("--eig-every=\(cfg.eigEvery)") }
                 if cfg.eigAtAvalanche { args.append("--eig-at-avalanche=1") }
+                if cfg.eigEvery > 0 || cfg.eigAtAvalanche {
+                    args.append("--eig-modes=\(s.solverDefaults.eigModes)")
+                    args.append("--eig-vectors=\(s.solverDefaults.eigVectors)")
+                }
 
                 let isPeriodicMicroOnly = !cfg.useCustomBCs && currentGeometry.enabled && spec.isPeriodicBase
                 if isPeriodicMicroOnly || cfg.useCustomBCs || (currentGeometry.enabled && !spec.isPeriodicBase) {
@@ -204,7 +209,7 @@ public enum SchemeCompiler {
                 let signedStep = (cfg.stressEnd >= cfg.stressStart) ? magStep : -magStep
                 let useNegMode = (useUpstream == nil && abs(cfg.stressStart) < 1e-12 && cfg.stressEnd < 0)
                 let modeStr = useNegMode ? "negative" : "positive"
-                args = ["\(spec.nx)", "\(spec.ny)", modeStr, "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
+                args = ["\(spec.nx)", "\(effectiveNy)", modeStr, "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
                 if let chk = useUpstream {
                     args.append("--init-from-checkpoint=\(chk)")
                     args.append("--reanchor-reference=\(stage.handoff.reanchorReference ? 1 : 0)")
@@ -220,6 +225,12 @@ public enum SchemeCompiler {
                     args.append(String(format: "--step-size=%.8f", signedStep))
                 }
                 args.append(String(format: "--noise-level=%.6f", cfg.noiseLevel))
+                if cfg.eigEvery > 0 { args.append("--eig-every=\(cfg.eigEvery)") }
+                if cfg.eigAtAvalanche { args.append("--eig-at-avalanche=1") }
+                if cfg.eigEvery > 0 || cfg.eigAtAvalanche {
+                    args.append("--eig-modes=\(s.solverDefaults.eigModes)")
+                    args.append("--eig-vectors=\(s.solverDefaults.eigVectors)")
+                }
                 if cfg.useSpecimenTractions {
                     var g = currentGeometry
                     g.enabled = true
@@ -244,7 +255,7 @@ public enum SchemeCompiler {
                 appendCommonSolverFlags(&args)
 
             case .nanoindentation(let cfg):
-                args = ["\(spec.nx)", "\(spec.ny)", "positive", "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
+                args = ["\(spec.nx)", "\(effectiveNy)", "positive", "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
                 if let chk = useUpstream {
                     args.append("--init-from-checkpoint=\(chk)")
                     args.append("--reanchor-reference=\(stage.handoff.reanchorReference ? 1 : 0)")
@@ -284,34 +295,58 @@ public enum SchemeCompiler {
                 currentGeometry = g
                 appendCommonSolverFlags(&args)
 
+            case .staircaseShift(let cfg):
+                args = ["\(spec.nx)", "\(effectiveNy)", "shift", "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
+                args.append("--shift")
+                args.append("--shift-amplitude=\(pf("%.6f", cfg.amplitude))")
+                args.append("--shift-step-size=\(pf("%.6f", max(1e-6, abs(cfg.stepSize))))")
+                args.append("--shift-perturb=\(cfg.perturbMesh ? 1 : 0)")
+                appendCommonSolverFlags(&args)
+                args.append("--eig-every=0")
+
             case .volterraPeierls(let cfg):
-                args = ["\(spec.nx)", "\(spec.ny)", "volterra", "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
+                args = ["\(spec.nx)", "\(effectiveNy)", "volterra", "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
                 args.append("--volterra")
-                args.append(String(format: "--r-free=%.4f", cfg.rFreeA0))
+                args.append("--r-free=\(pf("%.4f", cfg.rFreeA0))")
                 args.append(cfg.exportFullMesh ? "--full-mesh" : "--circle-only")
                 args.append("--relax-stress=\(cfg.relaxMacroStress ? 1 : 0)")
+                if cfg.relaxMacroStress && cfg.loadMode == .none {
+                    args.append("--stress-tol=\(pf("%.1e", cfg.stressTol))")
+                    args.append("--max-macro-iters=\(cfg.maxMacroIters)")
+                }
                 if cfg.loadMode != .none {
                     args.append("--cyl-load=\(cfg.loadMode.rawValue)")
-                    args.append(String(format: "--alpha-start=%.8f", cfg.alphaStart))
-                    args.append(String(format: "--alpha-end=%.8f", cfg.alphaEnd))
-                    args.append(String(format: "--step-size=%.8f", cfg.stepSize))
+                    args.append("--alpha-start=\(pf("%.8f", cfg.alphaStart))")
+                    args.append("--alpha-end=\(pf("%.8f", cfg.alphaEnd))")
+                    args.append("--step-size=\(pf("%.8f", cfg.stepSize))")
                     args.append("--cyl-step-remesh=\(cfg.stepRemesh ? 1 : 0)")
                     args.append("--cyl-avg-stress=\(cfg.averageStress ? 1 : 0)")
+                    if abs(cfg.cylinderSigmaXX) > 1e-12 {
+                        args.append("--cyl-sxx=\(pf("%.8g", cfg.cylinderSigmaXX))")
+                    }
+                    if abs(cfg.cylinderSigmaYY) > 1e-12 {
+                        args.append("--cyl-syy=\(pf("%.8g", cfg.cylinderSigmaYY))")
+                    }
                     if abs(cfg.coreShiftB) > 1e-12 {
-                        args.append(String(format: "--cyl-core-shift=%.6f", cfg.coreShiftB))
+                        args.append("--cyl-core-shift=\(pf("%.6f", cfg.coreShiftB))")
                     }
                     if cfg.cycleAmplitudeB > 0 {
-                        args.append(String(format: "--cyl-cycle=%.6f", cfg.cycleAmplitudeB))
+                        args.append("--cyl-cycle=\(pf("%.6f", cfg.cycleAmplitudeB))")
                     }
                 }
                 if cfg.dipoleEnabled {
                     args.append("--dipole-dx=\(cfg.dipoleDx)")
                     args.append("--dipole-dy=\(cfg.dipoleDy)")
                 }
+                if cfg.eigEvery > 0 || cfg.eigAtAvalanche {
+                    args.append("--eig-every=\(max(1, cfg.eigEvery))")
+                    args.append("--eig-modes=\(s.solverDefaults.eigModes)")
+                    args.append("--eig-vectors=\(s.solverDefaults.eigVectors)")
+                }
                 appendCommonSolverFlags(&args)
 
             case .geometrySurgery(let cfg):
-                args = ["\(spec.nx)", "\(spec.ny)", "positive", "\(spec.seed)", "1"]
+                args = ["\(spec.nx)", "\(effectiveNy)", "positive", "\(spec.seed)", "1"]
                 if let chk = useUpstream {
                     args.append("--init-from-checkpoint=\(chk)")
                     args.append("--reanchor-reference=1")
@@ -336,8 +371,11 @@ public enum SchemeCompiler {
                 currentGeometry = g
                 appendCommonSolverFlags(&args)
 
+            case .gbEnergySweep:
+                args = ["--gb-sweep-orchestrated"]
+
             case .stiffnessSpectrum(let cfg):
-                args = ["--stiffness-study", "--nx=\(spec.nx)", "--ny=\(spec.ny)"]
+                args = ["--stiffness-study", "--nx=\(spec.nx)", "--ny=\(effectiveNy)"]
                 args.append("--lattice=\(spec.latticeSymmetry.rawValue)")
                 args.append("--potential-mode=\(spec.potentialMode.rawValue)")
                 args.append(String(format: "--beta=%.6f", spec.beta))
@@ -411,6 +449,39 @@ public enum SchemeCompiler {
             ))
         }
         return jobs
+    }
+
+    /// Human-readable stage-by-stage CLI preview string for inspection & copy-to-clipboard.
+    public static func cliPreviewText(scheme: WorkflowScheme, binaryPath: String) -> String {
+        let dummyRoot = URL(fileURLWithPath: "<run_folder>", isDirectory: true)
+        let jobs = compile(scheme: scheme, runRootURL: dummyRoot)
+        let enabledStages = scheme.stages.filter(\.isEnabled)
+        guard !jobs.isEmpty else { return "# No enabled stages in scheme." }
+
+        var lines: [String] = []
+        lines.append("# Scheme: \(scheme.name)")
+        lines.append("# Specimen: \(scheme.specimen.nx)×\(scheme.specimen.ny) \(scheme.specimen.latticeSymmetry.rawValue) (\(scheme.specimen.isPeriodicBase ? "PBC" : "Finite"))")
+        lines.append("")
+        for (idx, job) in jobs.enumerated() {
+            lines.append("# Stage \(idx + 1): \(job.stageName) [\(job.kindSlug)]")
+            if idx < enabledStages.count, case .gbEnergySweep(let cfg) = enabledStages[idx].kind {
+                let cands = cfg.candidates(for: scheme.specimen.latticeSymmetry)
+                lines.append("# Orchestrated bicrystal sweep across \(cands.count) angles (Δθ = \(DoubleField.formatDecimal(cfg.thetaMinDeg))°…\(DoubleField.formatDecimal(cfg.thetaMaxDeg))°, commensurate box: \(cfg.autoCommensurateBox), δ_∥ scan: \(cfg.autoScanGBShift))")
+                lines.append("# Runs \(binaryPath) per angle inside \(job.workingDirectory.lastPathComponent)/angle_XX_...")
+            } else {
+                let quotedArgs = job.arguments.map { a in
+                    (a.contains(" ") || a.contains("<")) ? "\"\(a)\"" : a
+                }.joined(separator: " \\\n  ")
+                lines.append("cd \(job.workingDirectory.path) && \\")
+                lines.append("\(binaryPath) \\\n  \(quotedArgs)")
+            }
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func pf(_ fmt: String, _ val: Double) -> String {
+        String(format: fmt, locale: Locale(identifier: "en_US_POSIX"), val)
     }
 
     /// Deterministic 64-bit FNV-1a hash (stable across launches unlike Swift `Hasher`).

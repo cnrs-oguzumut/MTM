@@ -4,6 +4,7 @@ import AppKit
 public enum GeometryBuilderDisplayMode {
     case canvasOnly
     case inspectorMicrostructure
+    case inspectorShapeAndCutouts
     case inspectorShapeAndBCs
     case splitCanvasAndInspector
 }
@@ -158,6 +159,13 @@ public struct GeometryBuilderView: View {
             case .inspectorMicrostructure:
                 VStack(alignment: .leading, spacing: 12) {
                     microstructureCard
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            case .inspectorShapeAndCutouts:
+                VStack(alignment: .leading, spacing: 12) {
+                    presetsCard
+                    outerDomainCard
+                    cutoutsCard
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             case .inspectorShapeAndBCs:

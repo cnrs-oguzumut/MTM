@@ -64,14 +64,14 @@ struct LatticeLauncherApp: App {
                 Divider()
                 
                 Button("Open Output Folder in Finder") {
-                    runner.openOutputFolder()
+                    NotificationCenter.default.post(name: .openWorkflowOutputFolder, object: nil)
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
                 
                 Button("Open VTK Snapshot…") {
-                    NotificationCenter.default.post(name: .openVTKFile, object: nil)
+                    NotificationCenter.default.post(name: .openWorkflowVTKPicker, object: nil)
                 }
-                .keyboardShortcut("o", modifiers: [.command])
+                .keyboardShortcut("v", modifiers: [.command, .shift])
             }
             
             // 2. View Menu Shortcuts

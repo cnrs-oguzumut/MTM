@@ -18,6 +18,13 @@ public struct WorkflowWorkspaceView: View {
     @State private var specimenViewKind: SpecimenSubView = .blueprint
     @AppStorage("viewportCanvasAppearance") private var canvasPrefRaw: String = ViewportCanvasAppearance.auto.rawValue
     @State private var logFilter: String = ""
+    @State private var showCLIPopover: Bool = false
+
+    // Snapshot guards preventing infinite SwiftUI update loops during bidirectional sync
+    @State private var lastPushedGeometry: MacroscopicGeometryConfigModel? = nil
+    @State private var lastPushedNx: Int? = nil
+    @State private var lastPushedNy: Int? = nil
+    @State private var lastPushedBC: BoundaryConditionMode? = nil
 
     private enum WorkflowCenterMode: String, CaseIterable, Identifiable {
         case preview = "Preview"
@@ -52,7 +59,8 @@ public struct WorkflowWorkspaceView: View {
                     onRunFromStage: { sid in
                         syncPreviewConfig()
                         centerMode = .results
-                        workflowRunner.runFromStage(stageID: sid, scheme: scheme)
+                        let baseDir = scheme.solverDefaults.customBaseOutputDirectory
+                        workflowRunner.runFromStage(stageID: sid, scheme: scheme, baseDirectory: baseDir.isEmpty ? nil : baseDir)
                     }
                 )
                 .frame(minWidth: 205, idealWidth: 245, maxWidth: 320)
@@ -73,11 +81,20 @@ public struct WorkflowWorkspaceView: View {
                     scheme: $scheme,
                     selection: selection,
                     runner: workflowRunner,
+                    legacyConfig: legacyConfig,
+                    previewManager: previewManager,
                     validationIssues: validationIssues,
                     onRevealRunFolder: revealRunFolder,
                     onExportStitchedCSV: exportStitchedCSV,
                     onOpenStiffnessTab: onOpenStiffnessTab,
-                    onOpenAcousticTab: onOpenAcousticTab
+                    onOpenAcousticTab: onOpenAcousticTab,
+                    onSwitchToFEMMesh: {
+                        flushLegacyEditsToScheme()
+                        specimenViewKind = .femMesh
+                        if !previewManager.isGeneratingPreview {
+                            refreshMeshPreview()
+                        }
+                    }
                 )
                 .frame(minWidth: 260, idealWidth: 305, maxWidth: 380)
             }
@@ -97,6 +114,32 @@ public struct WorkflowWorkspaceView: View {
         .onChange(of: scheme.specimen.geometry.enabled) { _, _ in
             syncPreviewConfig()
             if specimenViewKind == .femMesh { refreshMeshPreview() }
+        }
+        .onChange(of: legacyConfig.geometryConfig) { _, newGeom in
+            guard selection == .specimen, let last = lastPushedGeometry, newGeom != last else { return }
+            lastPushedGeometry = newGeom
+            scheme.specimen.geometry = newGeom
+            let isPeriodicMicro = newGeom.microstructure.isPeriodicVoronoi || newGeom.microstructure.mode == .periodicDislocations
+            if newGeom.enabled && !isPeriodicMicro && scheme.specimen.boundaryRegime == .periodic {
+                scheme.specimen.boundaryRegime = .finite
+            } else if isPeriodicMicro && newGeom.enabled && scheme.specimen.boundaryRegime != .periodic {
+                scheme.specimen.boundaryRegime = .periodic
+            }
+        }
+        .onChange(of: legacyConfig.nx) { _, newNx in
+            guard selection == .specimen, let last = lastPushedNx, newNx != last else { return }
+            lastPushedNx = newNx
+            scheme.specimen.nx = newNx
+        }
+        .onChange(of: legacyConfig.ny) { _, newNy in
+            guard selection == .specimen, let last = lastPushedNy, newNy != last else { return }
+            lastPushedNy = newNy
+            scheme.specimen.ny = newNy
+        }
+        .onChange(of: legacyConfig.boundaryCondition) { _, newBC in
+            guard selection == .specimen, let last = lastPushedBC, newBC != last else { return }
+            lastPushedBC = newBC
+            scheme.specimen.boundaryRegime = (newBC == .periodic) ? .periodic : .finite
         }
         .onChange(of: selection) { _, newSel in
             if newSel == .results {
@@ -120,6 +163,25 @@ public struct WorkflowWorkspaceView: View {
             if workflowRunner.isRunning {
                 workflowRunner.stop()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openWorkflowOutputFolder)) { _ in
+            revealRunFolder()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .focusWorkflowResultsTab)) { _ in
+            selection = .results
+            centerMode = .results
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .applyWorkflowPresetSelection)) { note in
+            let mode = note.object as? String ?? "preview"
+            if mode == "results" {
+                selection = scheme.stages.first.map { .stage($0.id) } ?? .results
+                centerMode = .results
+            } else {
+                selection = .specimen
+                centerMode = .preview
+                specimenViewKind = .blueprint
+            }
+            syncPreviewConfig()
         }
     }
 
@@ -174,6 +236,18 @@ public struct WorkflowWorkspaceView: View {
             .fixedSize()
 
             Spacer(minLength: 6)
+
+            Button {
+                showCLIPopover.toggle()
+            } label: {
+                Label("CLI", systemImage: "chevron.left.forwardslash.chevron.right")
+            }
+            .controlSize(.small)
+            .fixedSize()
+            .help("Inspect & copy compiled solver CLI commands")
+            .popover(isPresented: $showCLIPopover, arrowEdge: .bottom) {
+                cliPreviewPopover
+            }
 
             Button {
                 showConsole.toggle()
@@ -286,8 +360,11 @@ public struct WorkflowWorkspaceView: View {
                         previewManager: previewManager,
                         displayMode: .canvasOnly,
                         onSwitchToCarvedMesh: {
+                            flushLegacyEditsToScheme()
                             specimenViewKind = .femMesh
-                            refreshMeshPreview()
+                            if !previewManager.isGeneratingPreview {
+                                refreshMeshPreview()
+                            }
                         },
                         onOpenDocs: onOpenDocs
                     )
@@ -349,7 +426,53 @@ public struct WorkflowWorkspaceView: View {
     private func launchAll() {
         syncPreviewConfig()
         centerMode = .results
-        workflowRunner.runAll(scheme: scheme)
+        let baseDir = scheme.solverDefaults.customBaseOutputDirectory
+        workflowRunner.runAll(scheme: scheme, baseDirectory: baseDir.isEmpty ? nil : baseDir)
+    }
+
+    private func flushLegacyEditsToScheme() {
+        guard selection == .specimen else { return }
+        if let last = lastPushedGeometry, legacyConfig.geometryConfig != last {
+            lastPushedGeometry = legacyConfig.geometryConfig
+            scheme.specimen.geometry = legacyConfig.geometryConfig
+        }
+        if let last = lastPushedNx, legacyConfig.nx != last {
+            lastPushedNx = legacyConfig.nx
+            scheme.specimen.nx = legacyConfig.nx
+        }
+        if let last = lastPushedNy, legacyConfig.ny != last {
+            lastPushedNy = legacyConfig.ny
+            scheme.specimen.ny = legacyConfig.ny
+        }
+    }
+
+    private var cliPreviewPopover: some View {
+        let cmdText = SchemeCompiler.cliPreviewText(scheme: scheme, binaryPath: WorkflowRunner.defaultBinaryPath())
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Compiled Solver CLI Commands", systemImage: "terminal")
+                    .font(.system(size: 12, weight: .bold))
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(cmdText, forType: .string)
+                } label: {
+                    Label("Copy All", systemImage: "doc.on.doc")
+                }
+                .controlSize(.small)
+            }
+            ScrollView([.vertical, .horizontal]) {
+                Text(cmdText)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(AppTheme.canvasBackground)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .padding(12)
+        .frame(width: 620, height: 320)
     }
 
     private func syncPreviewConfig() {
@@ -423,6 +546,10 @@ public struct WorkflowWorkspaceView: View {
             }
         }
         legacyConfig.geometryConfig = g
+        lastPushedGeometry = g
+        lastPushedNx = legacyConfig.nx
+        lastPushedNy = legacyConfig.ny
+        lastPushedBC = legacyConfig.boundaryCondition
     }
 
     private func refreshMeshPreview() {
