@@ -628,28 +628,47 @@ public struct StageInspectorView: View {
                 .controlSize(.small)
                 .help("Replace the specimen's default loading BCs for this stage only (e.g. switch to Pure Bending, Uniaxial Y, or LEFM K-Field).")
             if cfg.useCustomBCs {
-                Picker("Affine Mode", selection: b.affineMode) {
-                    Text("Simple Shear X").tag("simple_shear_x")
-                    Text("Uniaxial Y").tag("uniaxial_y")
-                    Text("Uniaxial X").tag("uniaxial_x")
-                    Text("Pure Bending (Finite Arc)").tag("bending_finite")
-                    Text("Pure Bending (Small-Strain)").tag("bending")
-                    Text("LEFM Crack K-Field (Mode I)").tag("k_field_mode1")
-                    Text("LEFM Crack K-Field (Mode II)").tag("k_field_mode2")
-                    Text("Combined Shear + Normal").tag("combined_shear_normal")
-                }
-                .controlSize(.small)
-                .help("Macroscopic displacement gradient applied on boundary grip/perimeter zones during this stage.")
+                if cfg.boundaryRules.isEmpty {
+                    Picker("Affine Mode", selection: b.affineMode) {
+                        Text("Simple Shear X").tag("simple_shear_x")
+                        Text("Uniaxial Y").tag("uniaxial_y")
+                        Text("Uniaxial X").tag("uniaxial_x")
+                        Text("Pure Bending (Finite Arc)").tag("bending_finite")
+                        Text("Pure Bending (Small-Strain)").tag("bending")
+                        Text("LEFM Crack K-Field (Mode I)").tag("k_field_mode1")
+                        Text("LEFM Crack K-Field (Mode II)").tag("k_field_mode2")
+                        Text("Combined Shear + Normal").tag("combined_shear_normal")
+                    }
+                    .controlSize(.small)
+                    .help("Quick macroscopic displacement gradient shortcut used when Explicit Boundary Rules is empty.")
 
-                if cfg.affineMode == "combined_shear_normal" {
-                    doubleField("Normal / Shear Ratio", value: b.normalRatio, help: "Ratio of normal strain ε_yy to shear strain γ_xy for combined shear + normal loading.")
-                }
+                    if cfg.affineMode == "combined_shear_normal" {
+                        doubleField("Normal / Shear Ratio", value: b.normalRatio, help: "Ratio of normal strain ε_yy to shear strain γ_xy for combined shear + normal loading.")
+                    }
 
-                DisclosureGroup("Explicit Boundary Rules (\(cfg.boundaryRules.count))") {
+                    DisclosureGroup("Explicit Boundary Rules (0)") {
+                        boundaryRulesEditor(rules: b.boundaryRules)
+                            .padding(.top, 6)
+                    }
+                    .font(.caption.weight(.semibold))
+                } else {
+                    HStack(spacing: 6) {
+                        Text("Using \(cfg.boundaryRules.count) explicit boundary \(cfg.boundaryRules.count == 1 ? "rule" : "rules")")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(AppTheme.textSecondary)
+                        Spacer()
+                        Button("Clear") {
+                            var updated = cfg
+                            updated.boundaryRules.removeAll()
+                            onUpdate(updated)
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.mini)
+                        .foregroundColor(AppTheme.accent)
+                        .help("Remove all explicit boundary rules and revert to the quick Affine Mode shortcut.")
+                    }
                     boundaryRulesEditor(rules: b.boundaryRules)
-                        .padding(.top, 6)
                 }
-                .font(.caption.weight(.semibold))
             }
         }
         .proCard()
