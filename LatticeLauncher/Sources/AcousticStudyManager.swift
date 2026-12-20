@@ -356,20 +356,132 @@ public class AcousticStudyManager: ObservableObject {
     @Published public var showFundamentalDomain: Bool = true
     @Published public var useLogStabilityScale: Bool = true
     @Published public var showCriticalLabels: Bool = true
+    @Published public var showRingLabels: Bool = true
+    @Published public var showAxisLabels: Bool = true
+    @Published public var showColorbarLegend: Bool = true
+    @Published public var hiddenLabelIDs: Set<String> = []
+    @Published public var customLabelDiskPositions: [String: CGPoint] = [:]
     @Published public var pointRadius: Double = 3.5
     @Published public var colormapPreset: String = "RdYlBu"
     
-    // Poincaré Energy Color Scale & Percentile Filtering
+    // Poincaré Stability NaN Threshold Masking & Custom Color Scale
+    @Published public var stabilityMaskAboveEnabled: Bool = false
+    @Published public var stabilityMaskAboveValue: Double = 200.0
+    @Published public var stabilityMaskBelowEnabled: Bool = false
+    @Published public var stabilityMaskBelowValue: Double = -200.0
+    @Published public var stabilityMaskAsNaN: Bool = true
+    @Published public var useCustomStabilityRange: Bool = false
+    @Published public var customStabilityMin: Double = -100.0
+    @Published public var customStabilityMax: Double = 100.0
+    @Published public private(set) var sortedDetAc: [Double] = []
+    
+    // Poincaré Energy Color Scale & Percentile / NaN Threshold Filtering
     @Published public var energyColormap: EnergyColormapPreset = .inferno
     @Published public var invertEnergyColormap: Bool = false
     @Published public var energyUpperPercentile: Double = 95.0
     @Published public var energyLowerPercentile: Double = 0.0
     @Published public var discardAbovePercentile: Bool = true
+    @Published public var energyMaskBelowEnabled: Bool = false
+    @Published public var energyMaskBelowValue: Double = 0.0
     @Published public var energyGamma: Double = 0.65
     @Published public var useCustomEnergyRange: Bool = false
     @Published public var customEnergyMin: Double = 0.0
     @Published public var customEnergyMax: Double = 10.0
     @Published public private(set) var sortedEnergies: [Double] = []
+    
+    public func resetPoincareLabels() {
+        hiddenLabelIDs.removeAll()
+        customLabelDiskPositions.removeAll()
+        showCriticalLabels = true
+        showRingLabels = true
+        showAxisLabels = true
+    }
+    
+    public func isStabilityMaskedToNaN(_ value: Double) -> Bool {
+        if !value.isFinite { return true }
+        guard stabilityMaskAsNaN else { return false }
+        if stabilityMaskAboveEnabled && value > stabilityMaskAboveValue { return true }
+        if stabilityMaskBelowEnabled && value < stabilityMaskBelowValue { return true }
+        return false
+    }
+    
+    public func isEnergyMaskedToNaN(_ value: Double, maxCutoff: Double) -> Bool {
+        if !value.isFinite { return true }
+        guard discardAbovePercentile else { return false }
+        if energyMaskBelowEnabled && value < energyMaskBelowValue { return true }
+        if (useCustomEnergyRange || energyUpperPercentile < 99.99) && value > maxCutoff { return true }
+        return false
+    }
+    
+    public var hasActiveStabilityMask: Bool {
+        stabilityMaskAboveEnabled || stabilityMaskBelowEnabled || useCustomStabilityRange
+    }
+    
+    public var hasActiveEnergyMask: Bool {
+        energyMaskBelowEnabled || useCustomEnergyRange || (discardAbovePercentile && energyUpperPercentile < 99.99)
+    }
+    
+    public var effectiveStabilityBounds: (min: Double, max: Double, keptCount: Int, totalCount: Int, maskedCount: Int) {
+        let total = sortedDetAc.count
+        guard total > 0 else {
+            let lo = summary.min_detAc_min
+            let hi = max(summary.min_detAc_max, lo + 1e-6)
+            return (min: lo, max: hi, keptCount: 0, totalCount: 0, maskedCount: 0)
+        }
+        var kept = 0
+        var unmaskedMin = Double.infinity
+        var unmaskedMax = -Double.infinity
+        for v in sortedDetAc {
+            let outAbove = stabilityMaskAboveEnabled && v > stabilityMaskAboveValue
+            let outBelow = stabilityMaskBelowEnabled && v < stabilityMaskBelowValue
+            if stabilityMaskAsNaN && (outAbove || outBelow) { continue }
+            kept += 1
+            let eff = v
+            let clamped = (stabilityMaskBelowEnabled ? max(stabilityMaskBelowValue, eff) : eff)
+            let clamped2 = (stabilityMaskAboveEnabled ? min(stabilityMaskAboveValue, clamped) : clamped)
+            if clamped2 < unmaskedMin { unmaskedMin = clamped2 }
+            if clamped2 > unmaskedMax { unmaskedMax = clamped2 }
+        }
+        let masked = total - kept
+        if useCustomStabilityRange {
+            let lo = customStabilityMin
+            let hi = max(customStabilityMax, lo + 1e-9)
+            return (min: lo, max: hi, keptCount: kept, totalCount: total, maskedCount: masked)
+        }
+        if !unmaskedMin.isFinite || !unmaskedMax.isFinite {
+            let lo = stabilityMaskBelowEnabled ? stabilityMaskBelowValue : summary.min_detAc_min
+            let hi = stabilityMaskAboveEnabled ? stabilityMaskAboveValue : max(summary.min_detAc_max, lo + 1e-6)
+            return (min: lo, max: max(hi, lo + 1e-6), keptCount: kept, totalCount: total, maskedCount: masked)
+        }
+        return (min: unmaskedMin, max: max(unmaskedMax, unmaskedMin + 1e-9), keptCount: kept, totalCount: total, maskedCount: masked)
+    }
+    
+    public func resetColorMaskAndScale(for field: ColorFieldMode) {
+        if field == .acousticStability {
+            stabilityMaskAboveEnabled = false
+            stabilityMaskBelowEnabled = false
+            stabilityMaskAsNaN = true
+            useCustomStabilityRange = false
+            if !sortedDetAc.isEmpty {
+                let loIdx = Int(Double(sortedDetAc.count - 1) * 0.05)
+                let hiIdx = Int(Double(sortedDetAc.count - 1) * 0.95)
+                customStabilityMin = sortedDetAc[loIdx]
+                customStabilityMax = sortedDetAc[hiIdx]
+            }
+        } else {
+            energyMaskBelowEnabled = false
+            energyUpperPercentile = 95.0
+            energyLowerPercentile = 0.0
+            useCustomEnergyRange = false
+            discardAbovePercentile = true
+            energyGamma = 0.65
+            if !sortedEnergies.isEmpty {
+                customEnergyMin = sortedEnergies.first ?? 0.0
+                let idx95 = min(sortedEnergies.count - 1, Int(Double(sortedEnergies.count - 1) * 0.95))
+                customEnergyMax = sortedEnergies[idx95]
+            }
+        }
+    }
     
     public var effectiveEnergyBounds: (min: Double, max: Double, keptCount: Int, totalCount: Int) {
         let total = sortedEnergies.count
@@ -377,19 +489,28 @@ public class AcousticStudyManager: ObservableObject {
             return (min: summary.energy_min, max: max(summary.energy_max, summary.energy_min + 1e-6), keptCount: 0, totalCount: 0)
         }
         if useCustomEnergyRange {
-            let lo = customEnergyMin
+            let lo = energyMaskBelowEnabled ? max(customEnergyMin, energyMaskBelowValue) : customEnergyMin
             let hi = max(customEnergyMax, lo + 1e-9)
-            // Binary search or filter count
-            let kept = sortedEnergies.filter { $0 <= hi }.count
+            let kept = sortedEnergies.filter { v in
+                if energyMaskBelowEnabled && discardAbovePercentile && v < energyMaskBelowValue { return false }
+                if discardAbovePercentile && v > hi { return false }
+                return true
+            }.count
             return (min: lo, max: hi, keptCount: kept, totalCount: total)
         }
         let loPct = max(0.0, min(99.0, energyLowerPercentile)) / 100.0
         let hiPct = max(loPct + 0.001, min(100.0, energyUpperPercentile)) / 100.0
         let loIdx = min(total - 1, max(0, Int(Double(total - 1) * loPct)))
         let hiIdx = min(total - 1, max(loIdx, Int(Double(total - 1) * hiPct)))
-        let loVal = sortedEnergies[loIdx]
+        let baseLo = sortedEnergies[loIdx]
+        let loVal = energyMaskBelowEnabled ? max(baseLo, energyMaskBelowValue) : baseLo
         let hiVal = max(sortedEnergies[hiIdx], loVal + 1e-9)
-        return (min: loVal, max: hiVal, keptCount: hiIdx + 1, totalCount: total)
+        let kept = sortedEnergies.filter { v in
+            if energyMaskBelowEnabled && discardAbovePercentile && v < energyMaskBelowValue { return false }
+            if discardAbovePercentile && energyUpperPercentile < 99.99 && v > hiVal { return false }
+            return true
+        }.count
+        return (min: loVal, max: hiVal, keptCount: kept, totalCount: total)
     }
     
     // Results
@@ -828,10 +949,17 @@ public class AcousticStudyManager: ObservableObject {
     // MARK: - Smooth Surface Mesh & Marching Squares Zero-Boundary Extraction
     public func generateMeshAndContours() {
         self.sortedEnergies = points.map { $0.energy }.filter { $0.isFinite }.sorted()
-        if !sortedEnergies.isEmpty {
+        self.sortedDetAc = points.map { $0.min_detAc }.filter { $0.isFinite }.sorted()
+        if !sortedEnergies.isEmpty && !useCustomEnergyRange {
             self.customEnergyMin = sortedEnergies.first ?? 0.0
             let idx95 = min(sortedEnergies.count - 1, Int(Double(sortedEnergies.count - 1) * 0.95))
             self.customEnergyMax = sortedEnergies[idx95]
+        }
+        if !sortedDetAc.isEmpty && !useCustomStabilityRange {
+            let idx05 = min(sortedDetAc.count - 1, max(0, Int(Double(sortedDetAc.count - 1) * 0.05)))
+            let idx95 = min(sortedDetAc.count - 1, max(0, Int(Double(sortedDetAc.count - 1) * 0.95)))
+            self.customStabilityMin = sortedDetAc[idx05]
+            self.customStabilityMax = sortedDetAc[idx95]
         }
         
         guard !points.isEmpty else {

@@ -13,11 +13,28 @@ public struct PoincareStabilityMapView: View {
 
     // Hover inspection state (drives only the lightweight overlay Canvas)
     @State private var hoveredPoint: AcousticPointModel? = nil
+    @State private var showMaskScalePopover: Bool = false
+    @State private var activeLabelDragDeltas: [String: CGSize] = [:]
 
-    private var minDetVal: Double { manager.summary.min_detAc_min }
-    private var maxDetVal: Double { manager.summary.min_detAc_max }
+    private var stabilityBounds: (min: Double, max: Double, keptCount: Int, totalCount: Int, maskedCount: Int) {
+        manager.effectiveStabilityBounds
+    }
     private var energyBounds: (min: Double, max: Double, keptCount: Int, totalCount: Int) {
         manager.effectiveEnergyBounds
+    }
+    private var hasModifiedLabels: Bool {
+        !manager.hiddenLabelIDs.isEmpty || !manager.customLabelDiskPositions.isEmpty ||
+            !manager.showCriticalLabels || !manager.showRingLabels || !manager.showAxisLabels
+    }
+    private var activeMaskIsOn: Bool {
+        manager.colorField == .acousticStability ? manager.hasActiveStabilityMask : manager.hasActiveEnergyMask
+    }
+    private var activeMaskedCount: Int {
+        if manager.colorField == .acousticStability {
+            return stabilityBounds.maskedCount
+        }
+        let b = energyBounds
+        return max(0, b.totalCount - b.keptCount)
     }
 
     public var body: some View {
@@ -78,7 +95,16 @@ public struct PoincareStabilityMapView: View {
                     Toggle("Zero Boundary Contour", isOn: $manager.highlightZeroBoundary)
                     Toggle("Fundamental Domain (GL(2,ℤ))", isOn: $manager.showFundamentalDomain)
                     Toggle("Deformation Path", isOn: $manager.showShearPath)
-                    Toggle("Critical Labels (αc)", isOn: $manager.showCriticalLabels)
+                    Divider()
+                    Toggle("Critical Labels (αc, α=0)", isOn: $manager.showCriticalLabels)
+                    Toggle("Ring Labels (t=0.4, 0.8, 1.2)", isOn: $manager.showRingLabels)
+                    Toggle("Axis Legends (x, y)", isOn: $manager.showAxisLabels)
+                    Toggle("Colorbar Legend", isOn: $manager.showColorbarLegend)
+                    Button("Reset Moved / Deleted Labels") {
+                        activeLabelDragDeltas.removeAll()
+                        manager.resetPoincareLabels()
+                    }
+                    .disabled(!hasModifiedLabels)
                     if manager.colorField == .acousticStability {
                         Divider()
                         Toggle("Log Stability Scale (asinh)", isOn: $manager.useLogStabilityScale)
@@ -95,6 +121,39 @@ public struct PoincareStabilityMapView: View {
                 .controlSize(.small)
                 .fixedSize()
                 .help("Overlays, labels & stability color scaling")
+
+                Button {
+                    showMaskScalePopover.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: activeMaskIsOn ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            .font(.caption)
+                        Text("Mask / Scale")
+                            .font(.caption)
+                    }
+                    .foregroundColor(activeMaskIsOn ? AppTheme.accent : AppTheme.textPrimary)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                .help("Set NaN threshold cutoffs (> max / < min) and custom colormap range")
+                .popover(isPresented: $showMaskScalePopover, arrowEdge: .bottom) {
+                    maskAndScalePopover
+                }
+
+                if !manager.hiddenLabelIDs.isEmpty || !manager.customLabelDiskPositions.isEmpty {
+                    Button {
+                        activeLabelDragDeltas.removeAll()
+                        manager.resetPoincareLabels()
+                    } label: {
+                        Label("Reset Labels", systemImage: "arrow.counterclockwise")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("Restore all deleted or dragged labels back to their default positions")
+                }
 
                 HStack(spacing: 3) {
                     Button { zoomBy(1.0 / 1.25) } label: {
@@ -204,7 +263,7 @@ public struct PoincareStabilityMapView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     Picker("", selection: $manager.discardAbovePercentile) {
-                        Text("Hide > Cutoff").tag(true)
+                        Text("Mask → NaN").tag(true)
                         Text("Clamp Color").tag(false)
                     }
                     .labelsHidden()
@@ -243,12 +302,201 @@ public struct PoincareStabilityMapView: View {
         .background(AppTheme.controlSurface.opacity(0.95))
     }
 
+    // MARK: - Mask / Scale Popover (NaN Thresholding & Custom Colormap Range)
+
+    private var maskAndScalePopover: some View {
+        let isStability = (manager.colorField == .acousticStability)
+        let sBounds = stabilityBounds
+        let eBounds = energyBounds
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                    .foregroundColor(AppTheme.accent)
+                Text(isStability ? "Stability Mask & Scale (det Q)" : "Energy Mask & Scale (ΔΦ)")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(AppTheme.textPrimary)
+                Spacer()
+            }
+
+            Picker("", selection: isStability ? $manager.stabilityMaskAsNaN : $manager.discardAbovePercentile) {
+                Text("Mask → NaN (Hide)").tag(true)
+                Text("Clamp Color").tag(false)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .help("Hide out-of-range values as transparent NaN holes or clamp them to the edge of the colormap.")
+
+            Divider()
+
+            if isStability {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Toggle("Mask > Max Threshold", isOn: $manager.stabilityMaskAboveEnabled)
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        DoubleField(title: "200", value: $manager.stabilityMaskAboveValue, width: 78)
+                            .controlSize(.small)
+                            .font(.system(size: 11, design: .monospaced))
+                    }
+                    HStack(spacing: 4) {
+                        ForEach([0.0, 10.0, 50.0, 200.0, 1000.0], id: \.self) { v in
+                            Button(DoubleField.formatDecimal(v)) {
+                                manager.stabilityMaskAboveValue = v
+                                manager.stabilityMaskAboveEnabled = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Toggle("Mask < Min Threshold", isOn: $manager.stabilityMaskBelowEnabled)
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        DoubleField(title: "-200", value: $manager.stabilityMaskBelowValue, width: 78)
+                            .controlSize(.small)
+                            .font(.system(size: 11, design: .monospaced))
+                    }
+                    HStack(spacing: 4) {
+                        ForEach([0.0, -10.0, -50.0, -200.0, -1000.0], id: \.self) { v in
+                            Button(DoubleField.formatDecimal(v)) {
+                                manager.stabilityMaskBelowValue = v
+                                manager.stabilityMaskBelowEnabled = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+
+                Divider()
+
+                Toggle("Log Stability Scale (asinh)", isOn: $manager.useLogStabilityScale)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.caption)
+
+                Toggle("Custom Color Range", isOn: $manager.useCustomStabilityRange)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.caption.weight(.semibold))
+
+                if manager.useCustomStabilityRange {
+                    HStack(spacing: 8) {
+                        Text("Min:").font(.caption)
+                        DoubleField(title: "-100", value: $manager.customStabilityMin, width: 82)
+                            .controlSize(.small)
+                            .font(.system(size: 11, design: .monospaced))
+                        Spacer()
+                        Text("Max:").font(.caption)
+                        DoubleField(title: "100", value: $manager.customStabilityMax, width: 82)
+                            .controlSize(.small)
+                            .font(.system(size: 11, design: .monospaced))
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Toggle("Mask > Max Threshold", isOn: $manager.useCustomEnergyRange)
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        DoubleField(title: "10", value: $manager.customEnergyMax, width: 78)
+                            .controlSize(.small)
+                            .font(.system(size: 11, design: .monospaced))
+                    }
+                    HStack(spacing: 4) {
+                        ForEach([0.5, 1.0, 5.0, 20.0], id: \.self) { v in
+                            Button(DoubleField.formatDecimal(v)) {
+                                manager.customEnergyMax = v
+                                manager.useCustomEnergyRange = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Toggle("Mask < Min Threshold", isOn: $manager.energyMaskBelowEnabled)
+                            .toggleStyle(.checkbox)
+                            .controlSize(.small)
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                        DoubleField(title: "0", value: $manager.energyMaskBelowValue, width: 78)
+                            .controlSize(.small)
+                            .font(.system(size: 11, design: .monospaced))
+                    }
+                    HStack(spacing: 4) {
+                        ForEach([0.0, 0.1, 0.5], id: \.self) { v in
+                            Button(DoubleField.formatDecimal(v)) {
+                                manager.energyMaskBelowValue = v
+                                manager.energyMaskBelowEnabled = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+
+                if manager.useCustomEnergyRange {
+                    HStack(spacing: 8) {
+                        Text("Min:").font(.caption)
+                        DoubleField(title: "0", value: $manager.customEnergyMin, width: 82)
+                            .controlSize(.small)
+                            .font(.system(size: 11, design: .monospaced))
+                        Spacer()
+                        Text("Max:").font(.caption)
+                        DoubleField(title: "10", value: $manager.customEnergyMax, width: 82)
+                            .controlSize(.small)
+                            .font(.system(size: 11, design: .monospaced))
+                    }
+                }
+            }
+
+            Divider()
+
+            HStack {
+                if isStability {
+                    Text("Showing \(sBounds.keptCount)/\(sBounds.totalCount) pts" + (sBounds.maskedCount > 0 ? " (\(sBounds.maskedCount) NaN)" : ""))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(AppTheme.textSecondary)
+                } else {
+                    let masked = max(0, eBounds.totalCount - eBounds.keptCount)
+                    Text("Showing \(eBounds.keptCount)/\(eBounds.totalCount) pts" + (masked > 0 ? " (\(masked) NaN)" : ""))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(AppTheme.textSecondary)
+                }
+                Spacer()
+                Button("Reset") {
+                    manager.resetColorMaskAndScale(for: manager.colorField)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(width: 332)
+        .background(AppTheme.windowBackground)
+    }
+
     // MARK: - Two-Layer 60fps Viewport
 
     private var poincareViewport: some View {
         GeometryReader { geo in
             let center = CGPoint(x: geo.size.width * 0.5 + offset.width, y: geo.size.height * 0.5 + offset.height)
             let baseRadius = min(geo.size.width, geo.size.height) * 0.42 * scale
+            let visibleLabels = computeVisibleLabels(center: center, diskRadius: baseRadius, canvasSize: geo.size)
 
             ZStack {
                 AppTheme.canvasBackground
@@ -260,16 +508,72 @@ public struct PoincareStabilityMapView: View {
                     drawHyperbolicGrid(context: context, center: center, diskRadius: baseRadius)
                     drawFundamentalDomain(context: context, center: center, diskRadius: baseRadius)
                     drawZeroBoundaryContours(context: context, center: center, diskRadius: baseRadius)
-                    drawShearPathAndLabels(context: context, center: center, diskRadius: baseRadius, canvasSize: size)
-                    drawRimAndAxisLabels(context: context, center: center, diskRadius: baseRadius, canvasSize: size)
+                    drawShearPathMarkers(context: context, center: center, diskRadius: baseRadius)
+                    drawRimStroke(context: context, center: center, diskRadius: baseRadius)
                 }
 
-                // Layer 2: Lightweight interactive hover / synchronized-cursor overlay
+                // Layer 2: Lightweight interactive leader lines + hover / synchronized-cursor overlay
                 Canvas { context, _ in
+                    for lbl in visibleLabels {
+                        guard let anchor = lbl.anchor else { continue }
+                        let delta = activeLabelDragDeltas[lbl.id] ?? .zero
+                        let pos = CGPoint(x: lbl.pos.x + delta.width, y: lbl.pos.y + delta.height)
+                        var leader = Path()
+                        leader.move(to: anchor)
+                        leader.addLine(to: pos)
+                        context.stroke(leader, with: .color(lbl.borderColor.opacity(0.75)), lineWidth: 0.9)
+                    }
                     drawSyncedAlphaCursor(context: context, center: center, diskRadius: baseRadius)
                     drawHoverCrosshair(context: context, center: center, diskRadius: baseRadius)
                 }
                 .allowsHitTesting(false)
+
+                // Layer 3: Movable & deletable interactive legend/label pills
+                ForEach(visibleLabels) { lbl in
+                    let delta = activeLabelDragDeltas[lbl.id] ?? .zero
+                    PoincareDraggableLabelPill(
+                        text: lbl.text,
+                        textColor: lbl.textColor,
+                        borderColor: lbl.borderColor,
+                        bgOpacity: lbl.bgOpacity,
+                        fontSize: lbl.fontSize,
+                        hPad: lbl.hPad,
+                        vPad: lbl.vPad,
+                        isMoved: lbl.isPinned,
+                        canRestoreAll: hasModifiedLabels,
+                        onTap: {
+                            if let a = lbl.criticalAlpha {
+                                manager.hoveredAlpha = a
+                                manager.selectedCriticalAlpha = a
+                            }
+                        },
+                        onDragChanged: { translation in
+                            activeLabelDragDeltas[lbl.id] = translation
+                        },
+                        onDragEnded: { translation in
+                            let safeR = max(1.0, baseRadius)
+                            let finalPos = CGPoint(x: lbl.pos.x + translation.width, y: lbl.pos.y + translation.height)
+                            let nx = (finalPos.x - center.x) / safeR
+                            let ny = (center.y - finalPos.y) / safeR
+                            manager.customLabelDiskPositions[lbl.id] = CGPoint(x: nx, y: ny)
+                            activeLabelDragDeltas.removeValue(forKey: lbl.id)
+                        },
+                        onHide: {
+                            activeLabelDragDeltas.removeValue(forKey: lbl.id)
+                            manager.hiddenLabelIDs.insert(lbl.id)
+                        },
+                        onResetPosition: {
+                            activeLabelDragDeltas.removeValue(forKey: lbl.id)
+                            manager.customLabelDiskPositions.removeValue(forKey: lbl.id)
+                        },
+                        onRestoreAll: {
+                            activeLabelDragDeltas.removeAll()
+                            manager.resetPoincareLabels()
+                        }
+                    )
+                    .position(lbl.pos)
+                    .offset(delta)
+                }
 
                 // Transparent scroll-wheel zoom monitor (never blocks drag or hover)
                 ScrollWheelZoomMonitor { deltaY in
@@ -280,9 +584,12 @@ public struct PoincareStabilityMapView: View {
 
                 // Top-left floating hover HUD (never shifts layout)
                 if let pt = hoveredPoint {
+                    let isMasked = (manager.colorField == .acousticStability)
+                        ? manager.isStabilityMaskedToNaN(pt.min_detAc)
+                        : manager.isEnergyMaskedToNaN(pt.energy, maxCutoff: max(energyBounds.min + 1e-6, energyBounds.max))
                     VStack {
                         HStack {
-                            FloatingHoverHUD(point: pt, useReduced: manager.useReducedCoordinates)
+                            FloatingHoverHUD(point: pt, useReduced: manager.useReducedCoordinates, isMaskedNaN: isMasked)
                             Spacer()
                         }
                         Spacer()
@@ -367,21 +674,26 @@ public struct PoincareStabilityMapView: View {
     // MARK: - Compact Fixed-Height Footer (Never Overflows in Split View)
 
     private var compactFooter: some View {
+        let s = stabilityBounds
         let b = energyBounds
+        let masked = activeMaskedCount
         return VStack(alignment: .leading, spacing: 5) {
-            ColorbarLegendView(
-                colorField: manager.colorField,
-                minDet: minDetVal,
-                maxDet: maxDetVal,
-                minEnergy: b.min,
-                maxEnergy: b.max,
-                colormap: manager.energyColormap,
-                invertColormap: manager.invertEnergyColormap,
-                gamma: manager.energyGamma,
-                upperPercentile: manager.useCustomEnergyRange ? nil : manager.energyUpperPercentile,
-                useLogScale: manager.useLogStabilityScale
-            )
-            .frame(maxWidth: .infinity)
+            if manager.showColorbarLegend {
+                ColorbarLegendView(
+                    colorField: manager.colorField,
+                    minDet: s.min,
+                    maxDet: s.max,
+                    minEnergy: b.min,
+                    maxEnergy: b.max,
+                    colormap: manager.energyColormap,
+                    invertColormap: manager.invertEnergyColormap,
+                    gamma: manager.energyGamma,
+                    upperPercentile: manager.useCustomEnergyRange ? nil : manager.energyUpperPercentile,
+                    useLogScale: manager.useLogStabilityScale,
+                    maskedCount: masked
+                )
+                .frame(maxWidth: .infinity)
+            }
 
             HStack(spacing: 8) {
                 Text("\(manager.points.count) pts · \(manager.renderStyle == .smoothSurface ? "Surface" : "Scatter")")
@@ -389,10 +701,25 @@ public struct PoincareStabilityMapView: View {
                     .foregroundColor(AppTheme.textPrimary)
                     .lineLimit(1)
 
+                if masked > 0 {
+                    Button {
+                        showMaskScalePopover = true
+                    } label: {
+                        Text("NaN: \(masked) masked")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.orange.opacity(0.18), in: Capsule())
+                            .foregroundColor(.orange)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Click to edit NaN mask thresholds")
+                }
+
                 Text("·")
                     .foregroundColor(AppTheme.textSecondary)
 
-                Text("Scroll zoom · Drag pan · Click αc")
+                Text("Scroll zoom · Drag pan · Drag/× labels · Click αc")
                     .font(.system(size: 10))
                     .foregroundColor(AppTheme.textSecondary)
                     .lineLimit(1)
@@ -487,18 +814,21 @@ public struct PoincareStabilityMapView: View {
         var clipped = context
         clipped.clip(to: diskPath(center: center, radius: diskRadius))
 
-        let minZ = min(0.0, minDetVal)
-        let maxZ = max(1.0, maxDetVal)
+        let sBounds = stabilityBounds
+        let minZ = min(0.0, sBounds.min)
+        let maxZ = max(0.0, sBounds.max)
         let eBounds = energyBounds
         let minE = eBounds.min
         let maxE = max(minE + 1e-6, eBounds.max)
-        let filterHighE = (manager.colorField == .strainEnergy) && manager.discardAbovePercentile &&
-            (manager.useCustomEnergyRange || manager.energyUpperPercentile < 99.99)
         let useRed = manager.useReducedCoordinates
 
         if manager.renderStyle == .smoothSurface && !manager.surfaceCells.isEmpty {
             for cell in manager.surfaceCells {
-                if filterHighE && cell.avgEnergy > maxE { continue }
+                if manager.colorField == .strainEnergy {
+                    if manager.isEnergyMaskedToNaN(cell.avgEnergy, maxCutoff: maxE) { continue }
+                } else {
+                    if manager.isStabilityMaskedToNaN(cell.avgDetAc) { continue }
+                }
                 let pts = useRed ? cell.ptsRed : cell.ptsOrig
                 guard pts.count >= 3 else { continue }
 
@@ -523,7 +853,11 @@ public struct PoincareStabilityMapView: View {
         } else {
             let ptRadius = CGFloat(manager.pointRadius)
             for pt in manager.points {
-                if filterHighE && pt.energy > maxE { continue }
+                if manager.colorField == .strainEnergy {
+                    if manager.isEnergyMaskedToNaN(pt.energy, maxCutoff: maxE) { continue }
+                } else {
+                    if manager.isStabilityMaskedToNaN(pt.min_detAc) { continue }
+                }
                 let px = useRed ? pt.x_red : pt.x
                 let py = useRed ? pt.y_red : pt.y
                 let sx = center.x + CGFloat(px) * diskRadius
@@ -552,9 +886,8 @@ public struct PoincareStabilityMapView: View {
         var clipped = context
         clipped.clip(to: diskPath(center: center, radius: diskRadius))
 
-        let tCircles: [(Double, Bool)] = [(0.4, true), (0.8, true), (1.2, true), (1.6, false)]
-        let diag = CGFloat(0.70710678)
-        for (tVal, showLabel) in tCircles {
+        let tCircles: [Double] = [0.4, 0.8, 1.2, 1.6]
+        for tVal in tCircles {
             let rHyp = CGFloat(tanh(tVal * 0.5)) * diskRadius
             guard rHyp < diskRadius else { continue }
             let rRect = CGRect(x: center.x - rHyp, y: center.y - rHyp, width: rHyp * 2, height: rHyp * 2)
@@ -563,21 +896,6 @@ public struct PoincareStabilityMapView: View {
                 with: .color(Color.white.opacity(0.20)),
                 style: StrokeStyle(lineWidth: 0.9, dash: [4, 4])
             )
-            if showLabel && diskRadius > 105 {
-                let lx = center.x - rHyp * diag
-                let ly = center.y - rHyp * diag
-                drawPillLabel(
-                    context: context,
-                    text: String(format: "t=%.1f", tVal),
-                    at: CGPoint(x: lx, y: ly),
-                    textColor: Color.white.opacity(0.85),
-                    borderColor: Color.white.opacity(0.22),
-                    bgOpacity: 0.62,
-                    fontSize: 8.5,
-                    hPad: 3.5,
-                    vPad: 1.5
-                )
-            }
         }
 
         var axes = Path()
@@ -657,17 +975,28 @@ public struct PoincareStabilityMapView: View {
         context.stroke(contourPath, with: .color(Color.white), lineWidth: 1.8)
     }
 
-    private struct PlacedLabel {
-        let anchor: CGPoint
+    private struct InteractivePoincareLabel: Identifiable {
+        let id: String
+        let anchor: CGPoint?
         var pos: CGPoint
+        let isPinned: Bool
         let text: String
         let textColor: Color
         let borderColor: Color
+        let bgOpacity: Double
+        let fontSize: CGFloat
+        let hPad: CGFloat
+        let vPad: CGFloat
         let halfW: CGFloat
         let halfH: CGFloat
+        let criticalAlpha: Double?
     }
 
-    private func drawShearPathAndLabels(context: GraphicsContext, center: CGPoint, diskRadius: CGFloat, canvasSize: CGSize) {
+    private func labelKey(_ rawID: String) -> String {
+        "\(manager.useReducedCoordinates ? "r" : "o"):\(rawID)"
+    }
+
+    private func drawShearPathMarkers(context: GraphicsContext, center: CGPoint, diskRadius: CGFloat) {
         guard manager.showShearPath, let sp = manager.shearPath, sp.points.count > 1 else { return }
         let useRed = manager.useReducedCoordinates
 
@@ -695,16 +1024,11 @@ public struct PoincareStabilityMapView: View {
             )
         }
 
-        var labels: [PlacedLabel] = []
-
         if let ref = sp.points.min(by: { abs($0.alpha) < abs($1.alpha) }) {
             let s = screen(ref)
             let r: CGFloat = 5.0
             context.fill(Path(ellipseIn: CGRect(x: s.x - r, y: s.y - r, width: 2 * r, height: 2 * r)), with: .color(.white))
             context.stroke(Path(ellipseIn: CGRect(x: s.x - r, y: s.y - r, width: 2 * r, height: 2 * r)), with: .color(.black), lineWidth: 1.5)
-            if manager.showCriticalLabels {
-                labels.append(makeLabel(anchor: s, center: center, text: "α=0", textColor: .white, borderColor: Color.white.opacity(0.55), halfW: 22))
-            }
         }
 
         for cp in sp.critical_points {
@@ -713,35 +1037,141 @@ public struct PoincareStabilityMapView: View {
             let rect = CGRect(x: s.x - r, y: s.y - r, width: 2 * r, height: 2 * r)
             context.fill(Path(ellipseIn: rect), with: .color(Color(red: 1.0, green: 0.86, blue: 0.20)))
             context.stroke(Path(ellipseIn: rect), with: .color(.black), lineWidth: 1.8)
-            if manager.showCriticalLabels {
-                let text = String(format: "αc=%.3f", cp.alpha)
-                labels.append(makeLabel(anchor: s, center: center, text: text, textColor: Color(red: 1.0, green: 0.90, blue: 0.35), borderColor: Color(red: 1.0, green: 0.84, blue: 0.22).opacity(0.65), halfW: 36))
-            }
-        }
-
-        if manager.showCriticalLabels && !labels.isEmpty {
-            resolveLabelOverlaps(&labels, canvasSize: canvasSize)
-            for lbl in labels {
-                var leader = Path()
-                leader.move(to: lbl.anchor)
-                leader.addLine(to: lbl.pos)
-                context.stroke(leader, with: .color(lbl.borderColor.opacity(0.75)), lineWidth: 0.9)
-                drawPillLabel(
-                    context: context,
-                    text: lbl.text,
-                    at: lbl.pos,
-                    textColor: lbl.textColor,
-                    borderColor: lbl.borderColor,
-                    bgOpacity: 0.88,
-                    fontSize: 9.5,
-                    hPad: 4.5,
-                    vPad: 2.0
-                )
-            }
         }
     }
 
-    private func makeLabel(anchor: CGPoint, center: CGPoint, text: String, textColor: Color, borderColor: Color, halfW: CGFloat) -> PlacedLabel {
+    private func computeVisibleLabels(center: CGPoint, diskRadius: CGFloat, canvasSize: CGSize) -> [InteractivePoincareLabel] {
+        var result: [InteractivePoincareLabel] = []
+        let useRed = manager.useReducedCoordinates
+
+        func customScreenPos(_ key: String) -> CGPoint? {
+            guard let norm = manager.customLabelDiskPositions[key] else { return nil }
+            return CGPoint(x: center.x + norm.x * diskRadius, y: center.y - norm.y * diskRadius)
+        }
+
+        // 1. Critical / α=0 labels (run overlap resolver only on unpinned ones)
+        if manager.showShearPath && manager.showCriticalLabels, let sp = manager.shearPath, sp.points.count > 1 {
+            func screen(_ p: ShearPathPointModel) -> CGPoint {
+                let px = useRed ? p.x_red : p.x
+                let py = useRed ? p.y_red : p.y
+                return CGPoint(x: center.x + CGFloat(px) * diskRadius, y: center.y - CGFloat(py) * diskRadius)
+            }
+
+            var pathLabels: [InteractivePoincareLabel] = []
+
+            if let ref = sp.points.min(by: { abs($0.alpha) < abs($1.alpha) }) {
+                let k = labelKey("alpha0")
+                if !manager.hiddenLabelIDs.contains(k) {
+                    let s = screen(ref)
+                    let pin = customScreenPos(k)
+                    pathLabels.append(makeInteractiveLabel(
+                        id: k, anchor: s, center: center, pinnedPos: pin,
+                        text: "α=0", textColor: .white, borderColor: Color.white.opacity(0.55),
+                        bgOpacity: 0.88, fontSize: 9.5, hPad: 4.5, vPad: 2.0, halfW: 24, criticalAlpha: ref.alpha
+                    ))
+                }
+            }
+
+            for (idx, cp) in sp.critical_points.enumerated() {
+                let k = labelKey("cp_\(idx)")
+                if !manager.hiddenLabelIDs.contains(k) {
+                    let s = screen(cp)
+                    let pin = customScreenPos(k)
+                    let text = String(format: "αc=%.3f", cp.alpha)
+                    pathLabels.append(makeInteractiveLabel(
+                        id: k, anchor: s, center: center, pinnedPos: pin,
+                        text: text, textColor: Color(red: 1.0, green: 0.90, blue: 0.35),
+                        borderColor: Color(red: 1.0, green: 0.84, blue: 0.22).opacity(0.65),
+                        bgOpacity: 0.88, fontSize: 9.5, hPad: 4.5, vPad: 2.0, halfW: 36, criticalAlpha: cp.alpha
+                    ))
+                }
+            }
+
+            resolveLabelOverlaps(&pathLabels, canvasSize: canvasSize)
+            result.append(contentsOf: pathLabels)
+        }
+
+        // 2. Hyperbolic ring labels (t = 0.4, 0.8, 1.2)
+        if manager.showRingLabels && diskRadius > 105 {
+            let diag = CGFloat(0.70710678)
+            for tVal in [0.4, 0.8, 1.2] {
+                let k = labelKey(String(format: "ring_%.1f", tVal))
+                guard !manager.hiddenLabelIDs.contains(k) else { continue }
+                let rHyp = CGFloat(tanh(tVal * 0.5)) * diskRadius
+                guard rHyp < diskRadius else { continue }
+                let defaultPos = CGPoint(x: center.x - rHyp * diag, y: center.y - rHyp * diag)
+                let pin = customScreenPos(k)
+                result.append(InteractivePoincareLabel(
+                    id: k, anchor: nil, pos: pin ?? defaultPos, isPinned: pin != nil,
+                    text: String(format: "t=%.1f", tVal),
+                    textColor: Color.white.opacity(0.85), borderColor: Color.white.opacity(0.22),
+                    bgOpacity: 0.62, fontSize: 8.5, hPad: 3.5, vPad: 1.5,
+                    halfW: 19, halfH: 8, criticalAlpha: nil
+                ))
+            }
+        }
+
+        // 3. Axis legends
+        if manager.showAxisLabels {
+            let kx = labelKey("axis_x")
+            if !manager.hiddenLabelIDs.contains(kx) {
+                let defaultX = CGPoint(
+                    x: min(canvasSize.width - 62, max(62, center.x + min(diskRadius - 52, canvasSize.width * 0.42))),
+                    y: min(canvasSize.height - 16, max(16, center.y + 18))
+                )
+                let pin = customScreenPos(kx)
+                result.append(InteractivePoincareLabel(
+                    id: kx, anchor: nil, pos: pin ?? defaultX, isPinned: pin != nil,
+                    text: "x = t·(c₁₁−c₂₂)/2",
+                    textColor: Color.white.opacity(0.90), borderColor: Color.white.opacity(0.20),
+                    bgOpacity: 0.58, fontSize: 9.5, hPad: 5, vPad: 2,
+                    halfW: 56, halfH: 10, criticalAlpha: nil
+                ))
+            }
+
+            let ky = labelKey("axis_y")
+            if !manager.hiddenLabelIDs.contains(ky) {
+                let defaultY = CGPoint(
+                    x: min(canvasSize.width - 42, max(42, center.x + 36)),
+                    y: min(canvasSize.height - 16, max(16, center.y - min(diskRadius - 14, canvasSize.height * 0.44)))
+                )
+                let pin = customScreenPos(ky)
+                result.append(InteractivePoincareLabel(
+                    id: ky, anchor: nil, pos: pin ?? defaultY, isPinned: pin != nil,
+                    text: "y = t·c₁₂",
+                    textColor: Color.white.opacity(0.90), borderColor: Color.white.opacity(0.20),
+                    bgOpacity: 0.58, fontSize: 9.5, hPad: 5, vPad: 2,
+                    halfW: 34, halfH: 10, criticalAlpha: nil
+                ))
+            }
+        }
+
+        return result
+    }
+
+    private func makeInteractiveLabel(
+        id: String,
+        anchor: CGPoint,
+        center: CGPoint,
+        pinnedPos: CGPoint?,
+        text: String,
+        textColor: Color,
+        borderColor: Color,
+        bgOpacity: Double,
+        fontSize: CGFloat,
+        hPad: CGFloat,
+        vPad: CGFloat,
+        halfW: CGFloat,
+        criticalAlpha: Double?
+    ) -> InteractivePoincareLabel {
+        if let pinnedPos {
+            return InteractivePoincareLabel(
+                id: id, anchor: anchor, pos: pinnedPos, isPinned: true,
+                text: text, textColor: textColor, borderColor: borderColor,
+                bgOpacity: bgOpacity, fontSize: fontSize, hPad: hPad, vPad: vPad,
+                halfW: halfW, halfH: 10.0, criticalAlpha: criticalAlpha
+            )
+        }
         var vx = anchor.x - center.x
         var vy = anchor.y - center.y
         let norm = hypot(vx, vy)
@@ -753,26 +1183,23 @@ public struct PoincareStabilityMapView: View {
             vy /= norm
         }
         let dist: CGFloat = 34.0
-        return PlacedLabel(
-            anchor: anchor,
-            pos: CGPoint(x: anchor.x + vx * dist, y: anchor.y + vy * dist),
-            text: text,
-            textColor: textColor,
-            borderColor: borderColor,
-            halfW: halfW,
-            halfH: 10.0
+        return InteractivePoincareLabel(
+            id: id, anchor: anchor, pos: CGPoint(x: anchor.x + vx * dist, y: anchor.y + vy * dist), isPinned: false,
+            text: text, textColor: textColor, borderColor: borderColor,
+            bgOpacity: bgOpacity, fontSize: fontSize, hPad: hPad, vPad: vPad,
+            halfW: halfW, halfH: 10.0, criticalAlpha: criticalAlpha
         )
     }
 
-    private func resolveLabelOverlaps(_ labels: inout [PlacedLabel], canvasSize: CGSize) {
+    private func resolveLabelOverlaps(_ labels: inout [InteractivePoincareLabel], canvasSize: CGSize) {
         let padX: CGFloat = 6.0
         let padY: CGFloat = 4.0
         let margin: CGFloat = 14.0
 
         for _ in 0..<18 {
-            // Pairwise AABB repulsion
             for i in 0..<labels.count {
                 for j in (i + 1)..<labels.count {
+                    if labels[i].isPinned && labels[j].isPinned { continue }
                     let dx = labels[j].pos.x - labels[i].pos.x
                     let dy = labels[j].pos.y - labels[i].pos.y
                     let minSepX = labels[i].halfW + labels[j].halfW + padX
@@ -781,21 +1208,32 @@ public struct PoincareStabilityMapView: View {
                     let overlapY = minSepY - abs(dy)
                     if overlapX > 0 && overlapY > 0 {
                         if overlapY <= overlapX {
-                            let push = overlapY * 0.55
                             let sgn: CGFloat = (dy >= 0) ? 1.0 : -1.0
-                            labels[i].pos.y -= sgn * push
-                            labels[j].pos.y += sgn * push
+                            if labels[i].isPinned {
+                                labels[j].pos.y += sgn * overlapY
+                            } else if labels[j].isPinned {
+                                labels[i].pos.y -= sgn * overlapY
+                            } else {
+                                let push = overlapY * 0.55
+                                labels[i].pos.y -= sgn * push
+                                labels[j].pos.y += sgn * push
+                            }
                         } else {
-                            let push = overlapX * 0.55
                             let sgn: CGFloat = (dx >= 0) ? 1.0 : -1.0
-                            labels[i].pos.x -= sgn * push
-                            labels[j].pos.x += sgn * push
+                            if labels[i].isPinned {
+                                labels[j].pos.x += sgn * overlapX
+                            } else if labels[j].isPinned {
+                                labels[i].pos.x -= sgn * overlapX
+                            } else {
+                                let push = overlapX * 0.55
+                                labels[i].pos.x -= sgn * push
+                                labels[j].pos.x += sgn * push
+                            }
                         }
                     }
                 }
             }
-            // Clamp cleanly inside viewport and keep gently tethered to anchor
-            for i in 0..<labels.count {
+            for i in 0..<labels.count where !labels[i].isPinned {
                 let minX = margin + labels[i].halfW
                 let maxX = max(minX, canvasSize.width - margin - labels[i].halfW)
                 let minY = margin + labels[i].halfH
@@ -806,41 +1244,9 @@ public struct PoincareStabilityMapView: View {
         }
     }
 
-    private func drawRimAndAxisLabels(context: GraphicsContext, center: CGPoint, diskRadius: CGFloat, canvasSize: CGSize) {
+    private func drawRimStroke(context: GraphicsContext, center: CGPoint, diskRadius: CGFloat) {
         let dp = diskPath(center: center, radius: diskRadius)
         context.stroke(dp, with: .color(Color(red: 0.25, green: 0.58, blue: 0.98).opacity(0.92)), lineWidth: 2.0)
-
-        let xPos = CGPoint(
-            x: min(canvasSize.width - 62, max(62, center.x + min(diskRadius - 52, canvasSize.width * 0.42))),
-            y: min(canvasSize.height - 16, max(16, center.y + 18))
-        )
-        drawPillLabel(
-            context: context,
-            text: "x = t·(c₁₁−c₂₂)/2",
-            at: xPos,
-            textColor: Color.white.opacity(0.90),
-            borderColor: Color.white.opacity(0.20),
-            bgOpacity: 0.58,
-            fontSize: 9.5,
-            hPad: 5,
-            vPad: 2
-        )
-
-        let yPos = CGPoint(
-            x: min(canvasSize.width - 42, max(42, center.x + 36)),
-            y: min(canvasSize.height - 16, max(16, center.y - min(diskRadius - 14, canvasSize.height * 0.44)))
-        )
-        drawPillLabel(
-            context: context,
-            text: "y = t·c₁₂",
-            at: yPos,
-            textColor: Color.white.opacity(0.90),
-            borderColor: Color.white.opacity(0.20),
-            bgOpacity: 0.58,
-            fontSize: 9.5,
-            hPad: 5,
-            vPad: 2
-        )
     }
 
     private func drawPillLabel(
@@ -941,17 +1347,23 @@ public struct PoincareStabilityMapView: View {
     // MARK: - Colormaps (Symmetric asinh Diverging Stability + Perceptual Energy)
 
     public static func colorForDetAc(_ val: Double, minVal: Double, maxVal: Double, useLog: Bool) -> Color {
-        let maxAbs = max(1e-6, max(abs(minVal), abs(maxVal)))
+        let negScale = max(1e-6, -min(0.0, minVal))
+        let posScale = max(1e-6, max(0.0, maxVal))
         let u: Double
-        if useLog {
-            let posPos = max(0.0, maxVal)
-            let negAbs = max(0.0, abs(min(0.0, minVal)))
-            let ref = (posPos > 1e-6 && negAbs > 1e-6) ? min(posPos, negAbs) : maxAbs
-            let knee = max(0.5, ref * 0.12)
-            let denom = max(1e-9, asinh(maxAbs / knee))
-            u = max(-1.0, min(1.0, asinh(val / knee) / denom))
+        if val < 0.0 {
+            if useLog {
+                let knee = max(0.25, negScale * 0.12)
+                u = max(-1.0, min(0.0, asinh(val / knee) / max(1e-9, asinh(negScale / knee))))
+            } else {
+                u = max(-1.0, min(0.0, val / negScale))
+            }
         } else {
-            u = max(-1.0, min(1.0, val / maxAbs))
+            if useLog {
+                let knee = max(0.25, posScale * 0.12)
+                u = max(0.0, min(1.0, asinh(val / knee) / max(1e-9, asinh(posScale / knee))))
+            } else {
+                u = max(0.0, min(1.0, val / posScale))
+            }
         }
 
         if u < 0.0 {
@@ -1086,11 +1498,85 @@ private struct ScrollWheelZoomMonitor: NSViewRepresentable {
     }
 }
 
+// MARK: - Movable & Deletable Interactive Label Pill
+
+private struct PoincareDraggableLabelPill: View {
+    let text: String
+    let textColor: Color
+    let borderColor: Color
+    let bgOpacity: Double
+    let fontSize: CGFloat
+    let hPad: CGFloat
+    let vPad: CGFloat
+    let isMoved: Bool
+    let canRestoreAll: Bool
+    let onTap: () -> Void
+    let onDragChanged: (CGSize) -> Void
+    let onDragEnded: (CGSize) -> Void
+    let onHide: () -> Void
+    let onResetPosition: () -> Void
+    let onRestoreAll: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: fontSize, weight: .semibold, design: .monospaced))
+            .foregroundColor(textColor)
+            .padding(.horizontal, hPad)
+            .padding(.vertical, vPad)
+            .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(bgOpacity)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(isHovered ? Color.white.opacity(0.85) : borderColor, lineWidth: isHovered ? 1.1 : 0.7)
+            )
+            .overlay(alignment: .topTrailing) {
+                if isHovered {
+                    Button(action: onHide) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 6.5, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 12, height: 12)
+                            .background(Circle().fill(Color.red.opacity(0.92)))
+                            .overlay(Circle().strokeBorder(Color.black.opacity(0.6), lineWidth: 0.6))
+                    }
+                    .buttonStyle(.plain)
+                    .offset(x: 6, y: -6)
+                    .help("Hide label (restore from Options or Reset Labels)")
+                }
+            }
+            .onHover { hovering in
+                isHovered = hovering
+            }
+            .onTapGesture(perform: onTap)
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { val in
+                        onDragChanged(val.translation)
+                    }
+                    .onEnded { val in
+                        onDragEnded(val.translation)
+                    }
+            )
+            .contextMenu {
+                Button("Hide Label", action: onHide)
+                if isMoved {
+                    Button("Reset Position", action: onResetPosition)
+                }
+                if canRestoreAll {
+                    Divider()
+                    Button("Restore All Labels", action: onRestoreAll)
+                }
+            }
+    }
+}
+
 // MARK: - Floating Top-Left Hover HUD
 
 private struct FloatingHoverHUD: View {
     let point: AcousticPointModel
     let useReduced: Bool
+    var isMaskedNaN: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -1102,6 +1588,15 @@ private struct FloatingHoverHUD: View {
                     .background(point.is_stable ? Color(red: 0.13, green: 0.55, blue: 0.90).opacity(0.28) : Color.red.opacity(0.28))
                     .foregroundColor(point.is_stable ? Color(red: 0.35, green: 0.80, blue: 1.0) : Color(red: 1.0, green: 0.45, blue: 0.40))
                     .cornerRadius(4)
+                if isMaskedNaN {
+                    Text("MASKED (NaN)")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.24))
+                        .foregroundColor(.orange)
+                        .cornerRadius(4)
+                }
                 Text(String(format: "det Q = %.2f", point.min_detAc))
                     .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                     .foregroundColor(.primary)
@@ -1143,6 +1638,7 @@ struct ColorbarLegendView: View {
     var gamma: Double = 1.0
     var upperPercentile: Double? = nil
     var useLogScale: Bool = true
+    var maskedCount: Int = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -1150,6 +1646,14 @@ struct ColorbarLegendView: View {
                 Text(colorField == .acousticStability ? "min det Q(n)" : "Strain Energy ΔΦ(C)")
                     .font(.system(size: 10, weight: .bold))
                     .lineLimit(1)
+                if maskedCount > 0 {
+                    Text("NaN: \(maskedCount)")
+                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.orange)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.16), in: Capsule())
+                }
                 Spacer()
                 if colorField == .acousticStability {
                     Text(useLogScale ? "asinh Log Scale" : "Linear Scale")
@@ -1166,12 +1670,19 @@ struct ColorbarLegendView: View {
             }
 
             if colorField == .acousticStability {
+                let lo = min(0.0, minDet)
+                let hi = max(0.0, maxDet)
                 let sampled = (0...20).map { i -> Color in
-                    let f = Double(i) / 20.0
-                    let lo = min(0.0, minDet)
-                    let hi = max(1.0, maxDet)
-                    let maxAbs = max(1e-6, max(abs(lo), abs(hi)))
-                    let v = -maxAbs + f * (2.0 * maxAbs)
+                    let v: Double
+                    if i < 10 {
+                        let f = Double(i) / 10.0
+                        v = lo * (1.0 - f)
+                    } else if i == 10 {
+                        v = 0.0
+                    } else {
+                        let f = Double(i - 10) / 10.0
+                        v = hi * f
+                    }
                     return PoincareStabilityMapView.colorForDetAc(v, minVal: lo, maxVal: hi, useLog: useLogScale)
                 }
                 LinearGradient(colors: sampled, startPoint: .leading, endPoint: .trailing)
@@ -1179,14 +1690,14 @@ struct ColorbarLegendView: View {
                     .cornerRadius(3)
 
                 HStack {
-                    Text(compactNumber(minDet) + " (Loss)")
+                    Text(compactNumber(lo) + " (Loss)")
                         .foregroundColor(Color(red: 0.90, green: 0.35, blue: 0.30))
                     Spacer()
                     Text("0")
                         .fontWeight(.semibold)
                         .foregroundColor(.primary)
                     Spacer()
-                    Text(compactNumber(maxDet) + " (Stable)")
+                    Text(compactNumber(hi) + " (Stable)")
                         .foregroundColor(Color(red: 0.22, green: 0.65, blue: 0.95))
                 }
                 .font(.system(size: 8.5, design: .monospaced))
