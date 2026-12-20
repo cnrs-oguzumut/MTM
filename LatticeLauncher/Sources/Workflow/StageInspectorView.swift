@@ -15,6 +15,7 @@ public struct StageInspectorView: View {
     let onOpenStiffnessTab: () -> Void
     let onOpenAcousticTab: () -> Void
     let onSwitchToFEMMesh: () -> Void
+    var onOpenDocs: ((DocumentationTopic) -> Void)? = nil
 
     @State private var expandedRuleIDs: Set<String> = []
 
@@ -50,17 +51,24 @@ public struct StageInspectorView: View {
             issueBanners(validationIssues.filter { $0.stageID == nil })
 
             VStack(alignment: .leading, spacing: 8) {
-                sectionTitle("Lattice & Potential")
+                sectionHeader(
+                    "Lattice & Potential",
+                    helpTitle: "Lattice & Interatomic Potential",
+                    summary: "Defines the 2D Bravais crystal grid, the discrete number of unit cells along X and Y, and the energy density Φ(C) or pair potential V(r) governing atomic bonding.",
+                    tip: "• Zanzotto β = −0.25 (square) or β = 4.0 (triangular).\n• Triangular PBC rounds odd Ny to an even row count.\n• Random Seed controls initial symmetry-breaking noise.",
+                    topic: .parameterGlossary
+                )
                 Picker("Lattice", selection: $scheme.specimen.latticeSymmetry) {
                     ForEach(LatticeSymmetry.allCases) { sym in
                         Text(sym.displayName).tag(sym)
                     }
                 }
                 .controlSize(.small)
+                .help("Crystal Bravais symmetry: Square (90° four-fold) or Triangular / Hexagonal (60° close-packed).")
 
                 HStack {
-                    intField("Nx", value: $scheme.specimen.nx, range: 4...2000)
-                    intField("Ny", value: $scheme.specimen.ny, range: 4...2000)
+                    intField("Nx", value: $scheme.specimen.nx, range: 4...2000, help: "Number of lattice unit cells along X. Each vertex is one discrete atom.")
+                    intField("Ny", value: $scheme.specimen.ny, range: 4...2000, help: "Number of lattice unit cells along Y. Triangular PBC automatically rounds odd Ny to an even count for periodic stacking.")
                 }
 
                 Picker("Potential", selection: $scheme.specimen.potentialMode) {
@@ -69,11 +77,12 @@ public struct StageInspectorView: View {
                     }
                 }
                 .controlSize(.small)
+                .help("Constitutive energy law: continuum Cauchy–Born Zanzotto Φ(C) or discrete pair potentials (Lennard-Jones / Square Gaussian).")
 
                 if scheme.specimen.potentialMode == .zanzotto {
                     HStack {
-                        doubleField("β", value: $scheme.specimen.beta)
-                        doubleField("Bulk K", value: $scheme.specimen.bulkK)
+                        doubleField("β", value: $scheme.specimen.beta, help: "Zanzotto shear-anisotropy coefficient β (controls crystal well depth and yield stress; −0.25 for square, 4.0 for triangular).")
+                        doubleField("Bulk K", value: $scheme.specimen.bulkK, help: "Bulk modulus penalty K controlling volumetric compressibility (det F ≈ 1 for large K).")
                     }
                     HStack(spacing: 6) {
                         Button("Square (β=-0.25)") {
@@ -82,40 +91,50 @@ public struct StageInspectorView: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
+                        .help("Apply standard square-lattice Zanzotto preset (β = −0.25).")
                         Button("Triangular (β=4.0)") {
                             scheme.specimen.latticeSymmetry = .triangular
                             scheme.specimen.beta = 4.0
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.mini)
+                        .help("Apply standard triangular-lattice Zanzotto preset (β = 4.0).")
                     }
                 }
                 if scheme.specimen.latticeSymmetry == .triangular && scheme.specimen.potentialMode != .zanzotto {
                     Toggle("Triangular Reference Frame", isOn: $scheme.specimen.triangularReference)
                         .controlSize(.small)
+                        .help("Build pair-potential bonds in the close-packed triangular reference configuration rather than a sheared square frame.")
                 }
 
                 HStack(alignment: .bottom, spacing: 6) {
-                    intField("Random Seed", value: $scheme.specimen.seed, range: 0...999_999)
+                    intField("Random Seed", value: $scheme.specimen.seed, range: 0...999_999, help: "Deterministic RNG seed for initial atomic perturbation noise (when Noise > 0) and random microstructures. Same seed reproduces identical avalanches.")
                     Button {
                         scheme.specimen.seed = Int.random(in: 1...999_999)
                     } label: {
                         Label("Random", systemImage: "dice")
                     }
                     .controlSize(.small)
-                    .help("Pick a random seed")
+                    .help("Pick a new random seed (1–999,999).")
                 }
             }
             .proCard()
 
             VStack(alignment: .leading, spacing: 8) {
-                sectionTitle("Boundary Regime & Orientation")
+                sectionHeader(
+                    "Boundary Regime & Orientation",
+                    helpTitle: "Boundary Regime, Shape & Orientation",
+                    summary: "Chooses between an infinite periodic torus (PBC, no free surfaces) and a finite specimen with physical boundaries, cutouts, or crystal orientation.",
+                    tip: "• Periodic (PBC): all atoms free; deformed via box gradient F_ext.\n• Finite: enables surface grips, notches, holes, and nanoindentation.\n• CSL Angles: commensurate periodic crystal rotations.",
+                    topic: .geometryAndBCs
+                )
                 Picker("Base Regime", selection: $scheme.specimen.boundaryRegime) {
                     ForEach(SpecimenRegime.allCases) { r in
                         Label(r.title, systemImage: r.icon).tag(r)
                     }
                 }
                 .controlSize(.small)
+                .help("Periodic Box (T²) eliminates free surfaces and drives the cell homogeneously. Finite Specimen allows clamped grips, dead loads, cutouts, and contact.")
                 .onChange(of: scheme.specimen.boundaryRegime) { _, newRegime in
                     if newRegime == .periodic {
                         let micro = scheme.specimen.geometry.microstructure
@@ -134,6 +153,7 @@ public struct StageInspectorView: View {
 
                 Toggle("Custom Macroscopic Geometry", isOn: $scheme.specimen.geometry.enabled)
                     .controlSize(.small)
+                    .help("Enable custom outer shapes, cutouts, bicrystals, Voronoi polycrystals, or seeded periodic dislocations (switches non-periodic shapes to Finite mode).")
                     .onChange(of: scheme.specimen.geometry.enabled) { _, enabled in
                         let micro = scheme.specimen.geometry.microstructure
                         let isPeriodicMicro = micro.isPeriodicVoronoi || micro.mode == .periodicDislocations
@@ -149,6 +169,7 @@ public struct StageInspectorView: View {
                         }
                     }
                     .controlSize(.small)
+                    .help("Macroscopic outer silhouette carved from the discrete atomic lattice.")
 
                     Picker("Microstructure", selection: $scheme.specimen.geometry.microstructure.mode) {
                         ForEach(MicrostructureModeModel.allCases) { m in
@@ -156,6 +177,7 @@ public struct StageInspectorView: View {
                         }
                     }
                     .controlSize(.small)
+                    .help("Internal grain/defect layout: single crystal, bicrystal tilt GB, Voronoi polycrystal, or periodic dislocation dipole array.")
                     .onChange(of: scheme.specimen.geometry.microstructure.mode) { _, newMode in
                         if newMode == .periodicDislocations {
                             scheme.specimen.boundaryRegime = .periodic
@@ -166,17 +188,18 @@ public struct StageInspectorView: View {
 
                     if scheme.specimen.geometry.microstructure.mode == .bicrystal {
                         HStack {
-                            doubleField("θ₁ (°)", value: $scheme.specimen.geometry.microstructure.theta1_deg)
-                            doubleField("θ₂ (°)", value: $scheme.specimen.geometry.microstructure.theta2_deg)
+                            doubleField("θ₁ (°)", value: $scheme.specimen.geometry.microstructure.theta1_deg, help: "Lattice orientation angle θ₁ of Grain 1 in degrees.")
+                            doubleField("θ₂ (°)", value: $scheme.specimen.geometry.microstructure.theta2_deg, help: "Lattice orientation angle θ₂ of Grain 2 in degrees.")
                         }
-                        doubleField("GB Angle (°)", value: $scheme.specimen.geometry.microstructure.gb_angle_deg)
+                        doubleField("GB Angle (°)", value: $scheme.specimen.geometry.microstructure.gb_angle_deg, help: "Inclination angle of the planar grain boundary separating Grain 1 and Grain 2 (0° = vertical seam).")
                     } else if scheme.specimen.geometry.microstructure.mode == .voronoi {
-                        intField("Grains", value: $scheme.specimen.geometry.microstructure.num_grains, range: 2...200)
+                        intField("Grains", value: $scheme.specimen.geometry.microstructure.num_grains, range: 2...200, help: "Number of Voronoi grains filling the specimen.")
                     }
                 }
 
                 Toggle("Rotate Lattice", isOn: $scheme.specimen.useRotation)
                     .controlSize(.small)
+                    .help("Rotate the crystal orientation relative to the loading axes. Periodic mode restricts rotations to commensurate CSL angles.")
                 if scheme.specimen.useRotation {
                     if scheme.specimen.isPeriodicBase {
                         let cslOptions = CSLAngleOption.allowedAngles(for: scheme.specimen.latticeSymmetry)
@@ -197,21 +220,23 @@ public struct StageInspectorView: View {
                             }
                         }
                         .controlSize(.small)
+                        .help("Exact Coincident Site Lattice (CSL) angle that tiles seamlessly across periodic boundaries without seam mismatch.")
 
                         Toggle("Auto-scale Supercell", isOn: $scheme.specimen.autoScaleSupercell)
                             .controlSize(.small)
+                            .help("Automatically choose integer CSL repetitions (kx, ky) so the supercell stays closest to your target Nx × Ny size.")
                             .onChange(of: scheme.specimen.autoScaleSupercell) { _, on in
                                 if on { updateSpecimenCSLSupercell() }
                             }
 
                         if !scheme.specimen.autoScaleSupercell {
                             HStack {
-                                intField("m", value: $scheme.specimen.cslM, range: 1...40)
-                                intField("n", value: $scheme.specimen.cslN, range: 0...40)
+                                intField("m", value: $scheme.specimen.cslM, range: 1...40, help: "First integer CSL generator index m (defines rotation vector (m, n)).")
+                                intField("n", value: $scheme.specimen.cslN, range: 0...40, help: "Second integer CSL generator index n (defines rotation vector (m, n)).")
                             }
                             HStack {
-                                intField("kx", value: $scheme.specimen.cslKx, range: 1...40)
-                                intField("ky", value: $scheme.specimen.cslKy, range: 1...40)
+                                intField("kx", value: $scheme.specimen.cslKx, range: 1...40, help: "Number of CSL repeat cells along X.")
+                                intField("ky", value: $scheme.specimen.cslKy, range: 1...40, help: "Number of CSL repeat cells along Y.")
                             }
                         }
                         let activeOpt = cslOptions.first(where: { $0.m == scheme.specimen.cslM && $0.n == scheme.specimen.cslN }) ?? cslOptions.first
@@ -221,13 +246,13 @@ public struct StageInspectorView: View {
                                 .foregroundColor(AppTheme.textSecondary)
                         }
                     } else {
-                        doubleField("Rotation (°)", value: $scheme.specimen.rotationAngle)
+                        doubleField("Rotation (°)", value: $scheme.specimen.rotationAngle, help: "Arbitrary lattice rotation angle in degrees relative to the finite specimen axes.")
                     }
                 }
             }
             .proCard()
 
-            DisclosureGroup("Shape, Cutouts & Presets") {
+            DisclosureGroup {
                 GeometryBuilderView(
                     config: legacyConfig,
                     previewManager: previewManager,
@@ -235,11 +260,24 @@ public struct StageInspectorView: View {
                     onSwitchToCarvedMesh: onSwitchToFEMMesh
                 )
                 .padding(.top, 8)
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Shape, Cutouts & Presets")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Spacer(minLength: 4)
+                    HelpPopoverButton(
+                        title: "Shape, Cutouts & Presets",
+                        summary: "Carve holes, edge notches, cracks, dogbones, or disks out of the lattice using quick presets or custom cutout primitives.",
+                        formulaOrTip: "• Switch to Blueprint in the center viewport to drag cutouts interactively.",
+                        docTopic: .geometryAndBCs,
+                        arrowEdge: .leading,
+                        onOpenDocs: onOpenDocs
+                    )
+                }
             }
-            .font(.system(size: 11.5, weight: .semibold))
             .proCard()
 
-            DisclosureGroup("Microstructure & Grain Boundaries") {
+            DisclosureGroup {
                 GeometryBuilderView(
                     config: legacyConfig,
                     previewManager: previewManager,
@@ -247,39 +285,87 @@ public struct StageInspectorView: View {
                     onSwitchToCarvedMesh: onSwitchToFEMMesh
                 )
                 .padding(.top, 8)
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Microstructure & Grain Boundaries")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Spacer(minLength: 4)
+                    HelpPopoverButton(
+                        title: "Microstructure & Grain Boundaries",
+                        summary: "Configure single crystals, symmetric/asymmetric tilt bicrystals, Voronoi polycrystals, or multi-plane periodic edge-dislocation arrays (2M active glide planes, net b = 0).",
+                        formulaOrTip: "• Periodic dislocations automatically enforce --bc=periodic.\n• Bicrystals use CSL-aware seam gap & minimum atom distance.",
+                        docTopic: .grainBoundariesCSL,
+                        arrowEdge: .leading,
+                        onOpenDocs: onOpenDocs
+                    )
+                }
             }
-            .font(.system(size: 11.5, weight: .semibold))
             .proCard()
 
-            DisclosureGroup("Default Specimen Boundary Rules (\(scheme.specimen.geometry.boundary_rules.count))") {
+            DisclosureGroup {
                 boundaryRulesEditor(rules: $scheme.specimen.geometry.boundary_rules)
                     .padding(.top, 8)
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Default Specimen Boundary Rules (\(scheme.specimen.geometry.boundary_rules.count))")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Spacer(minLength: 4)
+                    HelpPopoverButton(
+                        title: "Default Specimen Boundary Rules",
+                        summary: "Baseline surface grips, rollers, affine fields, or dead-load tractions attached to finite specimens. Individual stages can inherit or override these rules.",
+                        formulaOrTip: "• Use 1-click templates (Simple Shear, Uniaxial Y, Bending, LEFM, Dead Load) as starting points.",
+                        docTopic: .geometryAndBCs,
+                        arrowEdge: .leading,
+                        onOpenDocs: onOpenDocs
+                    )
+                }
             }
-            .font(.system(size: 11.5, weight: .semibold))
             .proCard()
 
             VStack(alignment: .leading, spacing: 8) {
-                sectionTitle("Initial Checkpoint (Optional)")
+                sectionHeader(
+                    "Initial Checkpoint (Optional)",
+                    helpTitle: "Starting from a Saved Checkpoint",
+                    summary: "Load an existing binary .chk state (deformed positions, triangulation, reference X₀, and fixed-node masks) as the input to Stage 1 instead of generating a pristine lattice.",
+                    tip: "• Leave blank to build a fresh crystal from Nx × Ny.\n• Stage 1 handoff settings control whether X₀ is re-anchored.",
+                    topic: .workflowSchemes
+                )
                 HStack(spacing: 6) {
                     TextField("Path to .chk file", text: $scheme.specimen.initialCheckpointPath)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
+                        .help("Absolute path to a saved MTM checkpoint (.chk) file used as Stage 1's initial configuration.")
                     Button("Browse…") { pickCheckpointFile() }
                         .controlSize(.small)
+                        .help("Choose a saved .chk checkpoint file from disk.")
                 }
                 if !scheme.specimen.initialCheckpointPath.isEmpty {
                     Button("Clear Checkpoint") { scheme.specimen.initialCheckpointPath = "" }
                         .controlSize(.mini)
                         .foregroundColor(AppTheme.statusWarning)
+                        .help("Remove the initial checkpoint and start Stage 1 from a freshly generated lattice.")
                 }
             }
             .proCard()
 
-            DisclosureGroup("Solver & Output Defaults") {
+            DisclosureGroup {
                 solverDefaultsEditor
                     .padding(.top, 8)
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Solver & Output Defaults")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Spacer(minLength: 4)
+                    HelpPopoverButton(
+                        title: "Solver, Eigenvalue & Output Defaults",
+                        summary: "Global minimizer, preconditioner, eigensolver, threading, and disk-output options shared across all stages of the pipeline.",
+                        formulaOrTip: "• 0=auto: Refresh adapts automatically; VTK writes avalanches & final step.\n• 0=off: Periodic checkpoints disabled.\n• Drop Threshold = relative Δσ/σ fraction (0.1 = 10%).",
+                        docTopic: .solverAndEigenvalues,
+                        arrowEdge: .leading,
+                        onOpenDocs: onOpenDocs
+                    )
+                }
             }
-            .font(.system(size: 11.5, weight: .semibold))
             .proCard()
         }
     }
@@ -292,11 +378,12 @@ public struct StageInspectorView: View {
                 }
             }
             .controlSize(.small)
+            .help("Hessian preconditioning strategy for L-BFGS energy minimization. Stiffness (CHOLMOD) drastically speeds up large or soft meshes.")
 
-            doubleField("Grad Tol", value: $scheme.solverDefaults.gradTol)
+            doubleField("Grad Tol", value: $scheme.solverDefaults.gradTol, help: "L-BFGS force-norm convergence tolerance (--precond-tol) when the preconditioner is active.")
             HStack {
-                intField("Refresh N", value: $scheme.solverDefaults.precondRefreshEvery, range: 0...1000)
-                intField("From Step", value: $scheme.solverDefaults.precondFromStep, range: 0...10000)
+                intField("Refresh N", value: $scheme.solverDefaults.precondRefreshEvery, range: 0...1000, hint: "0=auto", help: "Re-factorize the stiffness preconditioner every N minimization iterations (--precond-refresh). 0 = adaptive refresh (recommended).")
+                intField("From Step", value: $scheme.solverDefaults.precondFromStep, range: 0...10000, hint: "0=step 0", help: "First loading step at which preconditioning activates (--precond-from-step). 0 = active from step 0.")
             }
             Picker("Eigen Solver", selection: $scheme.solverDefaults.eigenSolver) {
                 ForEach(EigenSolverType.allCases) { e in
@@ -304,23 +391,32 @@ public struct StageInspectorView: View {
                 }
             }
             .controlSize(.small)
+            .help("Sparse eigensolver backend used to compute the lowest tangent stiffness eigenvalues λ₁, λ₂,… (--eig-solver).")
             HStack {
-                intField("Eig Modes", value: $scheme.solverDefaults.eigModes, range: 1...20)
-                intField("Eig Vectors", value: $scheme.solverDefaults.eigVectors, range: 0...10)
+                intField("Eig Modes", value: $scheme.solverDefaults.eigModes, range: 1...20, help: "Number of lowest stiffness eigenvalues requested per solve (--eig-modes).")
+                intField("Eig Vectors", value: $scheme.solverDefaults.eigVectors, range: 0...10, help: "Number of lowest eigenvectors exported as soft-mode VTK overlays (--eig-vectors). 0 = eigenvalues only.")
             }
             HStack {
-                intField("OMP Threads", value: $scheme.solverDefaults.ompThreads, range: 1...128)
-                intField("BLAS Threads", value: $scheme.solverDefaults.blasThreads, range: 1...128)
+                intField("OMP Threads", value: $scheme.solverDefaults.ompThreads, range: 1...128, help: "OpenMP threads used by parallel FEM energy, force, and assembly loops (OMP_NUM_THREADS).")
+                intField("BLAS Threads", value: $scheme.solverDefaults.blasThreads, range: 1...128, help: "BLAS / CHOLMOD threads for sparse factorizations (OPENBLAS_NUM_THREADS).")
             }
             HStack {
-                intField("Checkpoint / N", value: $scheme.solverDefaults.checkpointInterval, range: 0...10000)
-                intField("VTK Every N", value: $scheme.solverDefaults.saveVTKEvery, range: 0...10000)
+                intField("Checkpoint / N", value: $scheme.solverDefaults.checkpointInterval, range: 0...10000, hint: "0=off", help: "Save a restartable binary checkpoint every N loading steps (--checkpoint-interval). 0 = disable periodic checkpoints (final.chk can still save via Stage Handoff).")
+                intField("VTK Every N", value: $scheme.solverDefaults.saveVTKEvery, range: 0...10000, hint: "0=auto", help: "Write deformed mesh VTK snapshots every N steps (--save-vtk-every). 0 = avalanches & final step only.")
             }
-            doubleField("Drop Threshold", value: $scheme.solverDefaults.stressDropThreshold)
-            Toggle("Save Triangle Data", isOn: $scheme.solverDefaults.saveTriangleData).controlSize(.small)
-            Toggle("Save Surgery VTK", isOn: $scheme.solverDefaults.saveSurgeryVTK).controlSize(.small)
-            Toggle("Trace Avalanches", isOn: $scheme.solverDefaults.traceAvalanche).controlSize(.small)
-            Toggle("Compact Disk Output", isOn: $scheme.solverDefaults.compactOutput).controlSize(.small)
+            doubleField("Drop Threshold", value: $scheme.solverDefaults.stressDropThreshold, help: "Relative stress drop fraction Δσ/σ that flags a plastic avalanche (--stress-drop-threshold). Example: 0.1 = 10% drop.")
+            Toggle("Save Triangle Data", isOn: $scheme.solverDefaults.saveTriangleData)
+                .controlSize(.small)
+                .help("Write legacy per-triangle CSV tables (--save-triangle-data). Large on big meshes; keep off unless needed.")
+            Toggle("Save Surgery VTK", isOn: $scheme.solverDefaults.saveSurgeryVTK)
+                .controlSize(.small)
+                .help("Write extra VTK frames before/after each Delaunay topological remesh event (--save-surgery-vtk=1).")
+            Toggle("Trace Avalanches", isOn: $scheme.solverDefaults.traceAvalanche)
+                .controlSize(.small)
+                .help("Print detailed inner L-BFGS and remesh diagnostics during stress-drop avalanches (--trace-avalanche=1).")
+            Toggle("Compact Disk Output", isOn: $scheme.solverDefaults.compactOutput)
+                .controlSize(.small)
+                .help("Suppress periodic/avalanche VTKs, triangle data, and intermediate checkpoints (--compact-output=1) to save disk space in large sweeps.")
             Divider()
             VStack(alignment: .leading, spacing: 4) {
                 Text("Base Output Directory (Optional)")
@@ -330,13 +426,16 @@ public struct StageInspectorView: View {
                     TextField("Default: workflow_runs/", text: $scheme.solverDefaults.customBaseOutputDirectory)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.small)
+                        .help("Custom parent folder where timestamped run directories are created. Leave blank to use workflow_runs/.")
                     Button("Browse…") { pickBaseOutputDirectory() }
                         .controlSize(.small)
+                        .help("Pick a custom parent folder for simulation outputs.")
                 }
                 if !scheme.solverDefaults.customBaseOutputDirectory.isEmpty {
                     Button("Reset to Default") { scheme.solverDefaults.customBaseOutputDirectory = "" }
                         .controlSize(.mini)
                         .foregroundColor(AppTheme.textSecondary)
+                        .help("Revert output storage back to workflow_runs/.")
                 }
             }
         }
@@ -359,8 +458,10 @@ public struct StageInspectorView: View {
                 TextField("Stage Name", text: $scheme.stages[idx].name)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
+                    .help("Custom label shown in the pipeline outline and stitched results legend.")
                 Toggle("Stage Enabled", isOn: $scheme.stages[idx].isEnabled)
                     .controlSize(.small)
+                    .help("Disable to skip this stage during execution without deleting it from the pipeline.")
             }
             .proCard()
 
@@ -371,8 +472,14 @@ public struct StageInspectorView: View {
 
             if !scheme.stages[idx].kind.isAnalysisOnly {
                 VStack(alignment: .leading, spacing: 6) {
-                    sectionTitle("Snapshots & Output")
-                    intField("Save VTK Every N Steps", value: $scheme.solverDefaults.saveVTKEvery, range: 0...10000)
+                    sectionHeader(
+                        "Snapshots & Output",
+                        helpTitle: "VTK Snapshot Frequency",
+                        summary: "Controls how often full deformed mesh snapshots (.vtk) are saved for playback in Curve + VTK and ParaView. This setting applies across the whole pipeline.",
+                        tip: "• Auto (0): saves only avalanche & final-step frames (small disk usage).\n• 5 / 10 / 25: saves periodic frames plus avalanches & final step.",
+                        topic: .solverAndEigenvalues
+                    )
+                    intField("Save VTK Every N Steps", value: $scheme.solverDefaults.saveVTKEvery, range: 0...10000, hint: "0=auto", help: "Write a VTK mesh snapshot every N loading steps (--save-vtk-every). 0 = save only avalanches & final step.")
                     HStack(spacing: 4) {
                         ForEach([0, 5, 10, 25], id: \.self) { preset in
                             let isActive = (scheme.solverDefaults.saveVTKEvery == preset)
@@ -390,6 +497,7 @@ public struct StageInspectorView: View {
                                     )
                             }
                             .buttonStyle(.plain)
+                            .help(preset == 0 ? "Save VTK only at avalanches and the final step." : "Save a VTK snapshot every \(preset) loading steps (plus avalanches & final step).")
                         }
                         Spacer()
                     }
@@ -455,11 +563,23 @@ public struct StageInspectorView: View {
     private func relaxEditor(cfg: RelaxStageConfig, onUpdate: @escaping (RelaxStageConfig) -> Void) -> some View {
         let b = Binding(get: { cfg }, set: onUpdate)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Equilibration Settings")
-            Toggle("Zero-Stress PBC Relaxation", isOn: b.useZeroStressPBC).controlSize(.small)
-            Toggle("Enable Adaptive Remeshing", isOn: b.enableRemeshing).controlSize(.small)
-            intField("Max Remesh Passes", value: b.maxRemeshPasses, range: 1...50)
-            Toggle("Custom Boundary Rules", isOn: b.useCustomBoundaryRules).controlSize(.small)
+            sectionHeader(
+                "Equilibration Settings",
+                helpTitle: "Equilibration / Relaxation Stage",
+                summary: "Minimizes internal energy at zero applied load (α = 0) before loading begins—essential for bicrystals, Voronoi polycrystals, cutouts, and seeded dislocation arrays.",
+                tip: "• Zero-Stress PBC relaxes the simulation box matrix alongside atoms.\n• Max Remesh Passes caps repeated Delaunay flip + re-relax cycles.",
+                topic: .workflowSchemes
+            )
+            Toggle("Zero-Stress PBC Relaxation", isOn: b.useZeroStressPBC)
+                .controlSize(.small)
+                .help("Relax periodic cell dimensions (box F) together with atomic positions to eliminate residual Cauchy stress at α = 0.")
+            Toggle("Enable Adaptive Remeshing", isOn: b.enableRemeshing)
+                .controlSize(.small)
+                .help("Allow Delaunay edge flips (topological surgery) while relaxing defects and grain boundaries.")
+            intField("Max Remesh Passes", value: b.maxRemeshPasses, range: 1...50, help: "Maximum number of sequential Delaunay remesh + re-equilibration passes allowed during relaxation.")
+            Toggle("Custom Boundary Rules", isOn: b.useCustomBoundaryRules)
+                .controlSize(.small)
+                .help("Override the specimen's default boundary rules with relaxation-specific grips/rollers (e.g. hold bottom, free top).")
             if cfg.useCustomBoundaryRules {
                 boundaryRulesEditor(rules: b.boundaryRules)
             }
@@ -470,25 +590,43 @@ public struct StageInspectorView: View {
     private func strainEditor(cfg: StrainLoadStageConfig, onUpdate: @escaping (StrainLoadStageConfig) -> Void) -> some View {
         let b = Binding(get: { cfg }, set: onUpdate)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Strain Ramp Schedule")
+            sectionHeader(
+                "Strain Ramp Schedule",
+                helpTitle: "Strain-Controlled Loading Schedule",
+                summary: "Steps the macroscopic deformation parameter α from α Start to α End in increments of Step Δα, minimizing energy after each step.",
+                tip: "• Max Avalanches: 0 = unlimited (run full α range).\n• Eig Every N: 0 = off (periodic λ₁ solves can be slow on large meshes).\n• Noise: 0 = off (random initial atomic jitter in a₀).",
+                topic: .workflowSchemes
+            )
             HStack {
-                doubleField("α Start", value: b.alphaStart)
-                doubleField("α End", value: b.alphaEnd)
+                doubleField("α Start", value: b.alphaStart, help: "Starting load parameter α (strain or displacement multiplier). May be positive, zero, or negative.")
+                doubleField("α End", value: b.alphaEnd, help: "Target final load parameter α. Set α End < α Start for unloading or reverse (Bauschinger) shear.")
             }
             HStack {
-                doubleField("Step Δα", value: b.stepSize)
-                doubleField("Noise", value: b.noiseLevel)
+                doubleField("Step Δα", value: b.stepSize, help: "Step magnitude between consecutive equilibrium solves (direction is inferred from α Start → α End). Smaller values resolve sharper avalanches.")
+                doubleField("Noise", value: b.noiseLevel, hint: "0=off", help: "Amplitude (in a₀) of initial random atomic perturbation (--noise-level) to break crystal symmetry before loading. 0 = perfectly ordered start.")
             }
             HStack {
-                intField("Max Avalanches", value: b.maxAvalanches, range: 0...10000)
-                intField("Eig Every N", value: b.eigEvery, range: 0...1000)
+                intField("Max Avalanches", value: b.maxAvalanches, range: 0...10000, hint: "0=∞", help: "Stop this stage early after N plastic stress-drop avalanches (--max-avalanches). 0 = no limit (run to α End).")
+                intField("Eig Every N", value: b.eigEvery, range: 0...1000, hint: "0=off", help: "Compute lowest tangent stiffness eigenvalues λ₁, λ₂ every N loading steps (--eig-every). Expensive on large grids; 0 = disabled.")
             }
-            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing).controlSize(.small)
-            Toggle("Eigenvalues at Avalanches", isOn: b.eigAtAvalanche).controlSize(.small)
+            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing)
+                .controlSize(.small)
+                .help("Enable Delaunay edge flips (topological surgery) for plastic slip and dislocation nucleation. Turn off for purely elastic response.")
+            Toggle("Eigenvalues at Avalanches", isOn: b.eigAtAvalanche)
+                .controlSize(.small)
+                .help("Run a stiffness eigenvalue solve immediately when a stress-drop avalanche is detected (--eig-at-avalanche=1).")
 
             Divider()
-            sectionTitle("Boundary Conditions")
-            Toggle("Override Specimen BCs", isOn: b.useCustomBCs).controlSize(.small)
+            sectionHeader(
+                "Boundary Conditions",
+                helpTitle: "Stage Boundary Condition Override",
+                summary: "By default, this stage inherits the Initial Specimen's regime (PBC or finite rules). Enable Override to apply a stage-specific affine field (bending, K-field, uniaxial) or custom grip rules.",
+                tip: "• Useful for chaining e.g. PBC shear → finite bending or tension.",
+                topic: .boundaryConditionsIndenter
+            )
+            Toggle("Override Specimen BCs", isOn: b.useCustomBCs)
+                .controlSize(.small)
+                .help("Replace the specimen's default loading BCs for this stage only (e.g. switch to Pure Bending, Uniaxial Y, or LEFM K-Field).")
             if cfg.useCustomBCs {
                 Picker("Affine Mode", selection: b.affineMode) {
                     Text("Simple Shear X").tag("simple_shear_x")
@@ -500,9 +638,10 @@ public struct StageInspectorView: View {
                     Text("Combined Shear + Normal").tag("combined_shear_normal")
                 }
                 .controlSize(.small)
+                .help("Macroscopic displacement gradient applied on boundary grip/perimeter zones during this stage.")
 
                 if cfg.affineMode == "combined_shear_normal" {
-                    doubleField("Normal / Shear Ratio", value: b.normalRatio)
+                    doubleField("Normal / Shear Ratio", value: b.normalRatio, help: "Ratio of normal strain ε_yy to shear strain γ_xy for combined shear + normal loading.")
                 }
 
                 DisclosureGroup("Explicit Boundary Rules (\(cfg.boundaryRules.count))") {
@@ -518,8 +657,16 @@ public struct StageInspectorView: View {
     private func stressEditor(cfg: StressLoadStageConfig, onUpdate: @escaping (StressLoadStageConfig) -> Void) -> some View {
         let b = Binding(get: { cfg }, set: onUpdate)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Stress / Force Control")
-            Toggle("Use Specimen Tractions / Dead Load", isOn: b.useSpecimenTractions).controlSize(.small)
+            sectionHeader(
+                "Stress / Force Control",
+                helpTitle: "Stress- & Dead-Load Control",
+                summary: "Controls applied stress σ (or first Piola–Kirchhoff nominal stress P) instead of displacement α. Supports both periodic stress servos and finite dead-load tractions / rigid force grips.",
+                tip: "• PBC mode relaxes the periodic cell to match target stress.\n• Dead Load keeps surface atoms free while pulling with t = α·t₀.\n• Eig Every N: 0 = off.",
+                topic: .boundaryConditionsIndenter
+            )
+            Toggle("Use Specimen Tractions / Dead Load", isOn: b.useSpecimenTractions)
+                .controlSize(.small)
+                .help("Use finite-specimen dead-load traction or rigid force-grip boundary rules instead of a periodic box stress servo.")
             if !cfg.useSpecimenTractions {
                 Picker("PBC Preset", selection: b.preset) {
                     Text("Nominal Shear (P₁₂)").tag("shear")
@@ -531,22 +678,29 @@ public struct StageInspectorView: View {
                     Text("Shear + Zero Normal").tag("relax_normal")
                 }
                 .controlSize(.small)
-                Toggle("Zero-Stress Relax First", isOn: b.relaxStressFirst).controlSize(.small)
-                doubleField("Pre-Shear Strain", value: b.relaxStrain)
+                .help("Periodic cell stress component controlled by the stress servo (nominal P vs true Cauchy σ, or shear with traction-free normal).")
+                Toggle("Zero-Stress Relax First", isOn: b.relaxStressFirst)
+                    .controlSize(.small)
+                    .help("Relax the periodic cell to zero stress before ramping the target stress component.")
+                doubleField("Pre-Shear Strain", value: b.relaxStrain, help: "Optional shear strain offset applied during initial stress relaxation (--relax-strain).")
             } else {
                 boundaryRulesEditor(rules: b.boundaryRules)
             }
             HStack {
-                doubleField("σ Start", value: b.stressStart)
-                doubleField("σ End", value: b.stressEnd)
+                doubleField("σ Start", value: b.stressStart, help: "Starting applied nominal/Cauchy stress value.")
+                doubleField("σ End", value: b.stressEnd, help: "Target ending applied stress value.")
             }
             HStack {
-                doubleField("Step Δσ", value: b.stressStep)
-                doubleField("Noise", value: b.noiseLevel)
+                doubleField("Step Δσ", value: b.stressStep, help: "Stress increment magnitude per step.")
+                doubleField("Noise", value: b.noiseLevel, hint: "0=off", help: "Amplitude (in a₀) of initial random atomic perturbation (--noise-level). 0 = off.")
             }
-            intField("Eig Every N", value: b.eigEvery, range: 0...1000)
-            Toggle("Eigenvalues at Avalanches", isOn: b.eigAtAvalanche).controlSize(.small)
-            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing).controlSize(.small)
+            intField("Eig Every N", value: b.eigEvery, range: 0...1000, hint: "0=off", help: "Compute lowest tangent stiffness eigenvalues every N stress steps (--eig-every). 0 = disabled.")
+            Toggle("Eigenvalues at Avalanches", isOn: b.eigAtAvalanche)
+                .controlSize(.small)
+                .help("Run a stiffness eigenvalue solve whenever a stress-drop or strain-burst avalanche occurs (--eig-at-avalanche=1).")
+            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing)
+                .controlSize(.small)
+                .help("Allow Delaunay edge flips (topological surgery) for plastic yielding under stress control.")
         }
         .proCard()
     }
@@ -554,13 +708,23 @@ public struct StageInspectorView: View {
     private func shiftEditor(cfg: ShiftStageConfig, onUpdate: @escaping (ShiftStageConfig) -> Void) -> some View {
         let b = Binding(get: { cfg }, set: onUpdate)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Staircase Shift Protocol (--shift)")
+            sectionHeader(
+                "Staircase Shift Protocol (--shift)",
+                helpTitle: "Staircase Shift Protocol",
+                summary: "Executes the classic MTM vertical/horizontal boundary shift path to nucleate slip and test discrete lattice-level hysteresis without periodic wrapping.",
+                tip: "• Does not write final.chk (terminal/standalone stage).\n• Perturb diagonal (-1e-7) breaks exact square-mesh triangulation ties.",
+                topic: .parameterGlossary
+            )
             HStack {
-                doubleField("Amplitude (a₀)", value: b.amplitude)
-                doubleField("Step Δu (a₀)", value: b.stepSize)
+                doubleField("Amplitude (a₀)", value: b.amplitude, help: "Maximum shift displacement amplitude in lattice spacings a₀ (--shift-amplitude).")
+                doubleField("Step Δu (a₀)", value: b.stepSize, help: "Displacement step size Δu per iteration in lattice spacings a₀ (--shift-step-size).")
             }
-            Toggle("Perturb Initial Diagonal (-1e-7)", isOn: b.perturbMesh).controlSize(.small)
-            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing).controlSize(.small)
+            Toggle("Perturb Initial Diagonal (-1e-7)", isOn: b.perturbMesh)
+                .controlSize(.small)
+                .help("Apply a tiny −1e-7 triangulation bias (--shift-perturb) to break exact symmetric square-diagonal degeneracy.")
+            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing)
+                .controlSize(.small)
+                .help("Enable Delaunay edge flips along the staircase shift trajectory.")
             Text("Estimated schedule: \(cfg.estimatedTotalSteps) steps")
                 .font(.caption2.monospaced())
                 .foregroundColor(AppTheme.textSecondary)
@@ -572,24 +736,42 @@ public struct StageInspectorView: View {
         let b = Binding(get: { cfg }, set: onUpdate)
         let count = cfg.candidates(for: scheme.specimen.latticeSymmetry).count
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Bicrystal GB Energy Sweep γ_GB(Δθ)")
-            Toggle("Continuous Sweep (Read–Shockley)", isOn: b.continuousMode).controlSize(.small)
+            sectionHeader(
+                "Bicrystal GB Energy Sweep γ_GB(Δθ)",
+                helpTitle: "Grain Boundary Energy Sweep γ_GB(Δθ)",
+                summary: "Automates a series of symmetric tilt bicrystal relaxations across misorientation angles Δθ to construct the Read–Shockley & CSL cusp curve γ_GB(Δθ).",
+                tip: "• Auto-scan δ_∥ searches tangential shifts at α = 0 for the lowest-energy microscopic GB structure.\n• Results appear in the γ_GB(Δθ) tab with clickable relaxed VTKs.",
+                topic: .grainBoundariesCSL
+            )
+            Toggle("Continuous Sweep (Read–Shockley)", isOn: b.continuousMode)
+                .controlSize(.small)
+                .help("Sample uniform misorientation increments Δθ between θ Min and θ Max instead of only discrete low-Σ CSL entries.")
             HStack {
-                doubleField("θ Min (°)", value: b.thetaMinDeg)
-                doubleField("θ Max (°)", value: b.thetaMaxDeg)
+                doubleField("θ Min (°)", value: b.thetaMinDeg, help: "Minimum full misorientation angle Δθ in degrees.")
+                doubleField("θ Max (°)", value: b.thetaMaxDeg, help: "Maximum full misorientation angle Δθ in degrees.")
             }
             if cfg.continuousMode {
-                doubleField("Step Δθ (°)", value: b.deltaThetaStepDeg)
-                Toggle("Include Exact Low-Σ Cusps", isOn: b.includeExactCusps).controlSize(.small)
+                doubleField("Step Δθ (°)", value: b.deltaThetaStepDeg, help: "Angular spacing between consecutive bicrystal candidates in degrees.")
+                Toggle("Include Exact Low-Σ Cusps", isOn: b.includeExactCusps)
+                    .controlSize(.small)
+                    .help("Insert exact low-Σ CSL angles (e.g. Σ5, Σ13, Σ17) into the sweep so sharp energy cusps are resolved.")
             } else {
-                Toggle("Curated CSL Catalog Only", isOn: b.useCuratedCSLOnly).controlSize(.small)
+                Toggle("Curated CSL Catalog Only", isOn: b.useCuratedCSLOnly)
+                    .controlSize(.small)
+                    .help("Restrict the discrete sweep to the curated catalog of well-conditioned low-Σ tilt boundaries.")
             }
-            Toggle("Auto Commensurate Box", isOn: b.autoCommensurateBox).controlSize(.small)
-            Toggle("Auto-scan Parallel Shift δ_∥", isOn: b.autoScanGBShift).controlSize(.small)
+            Toggle("Auto Commensurate Box", isOn: b.autoCommensurateBox)
+                .controlSize(.small)
+                .help("Scale each candidate's box size to an integer multiple of its CSL period closest to Nx × Ny.")
+            Toggle("Auto-scan Parallel Shift δ_∥", isOn: b.autoScanGBShift)
+                .controlSize(.small)
+                .help("Test multiple rigid parallel translations δ_∥ along the GB plane at α = 0 and keep the lowest interior GB energy (Coffman–Sethna γ-surface scan).")
             if cfg.autoScanGBShift {
-                intField("Shift Scan Steps", value: b.gbShiftScanSteps, range: 3...51)
+                intField("Shift Scan Steps", value: b.gbShiftScanSteps, range: 3...51, help: "Number of tangential shifts δ_∥ sampled across one CSL repeat period.")
             }
-            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing).controlSize(.small)
+            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing)
+                .controlSize(.small)
+                .help("Allow Delaunay edge flips while relaxing each candidate grain boundary core.")
             Text("\(count) misorientation candidates scheduled")
                 .font(.caption2.monospaced())
                 .foregroundColor(AppTheme.textSecondary)
@@ -600,40 +782,52 @@ public struct StageInspectorView: View {
     private func indenterEditor(cfg: IndenterStageConfig, onUpdate: @escaping (IndenterStageConfig) -> Void) -> some View {
         let b = Binding(get: { cfg }, set: onUpdate)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Indenter Load / Scratch / Unload")
+            sectionHeader(
+                "Indenter Load / Scratch / Unload",
+                helpTitle: "Nanoindentation & Scratch Stage",
+                summary: "Drives a rigid tip (cylindrical, flat punch, wedge, etc.) vertically into the top surface and/or laterally across it. Chain Load → Scratch → Unload stages to study contact hysteresis.",
+                tip: "• Keep 'Re-anchor Reference X₀' OFF on Scratch/Unload stages so contact stays referenced to the original surface.\n• Center cx is normalized in [0, 1] across the specimen width.",
+                topic: .boundaryConditionsIndenter
+            )
             Picker("Tip Shape", selection: b.shape) {
                 ForEach(IndenterShapeModel.allCases) { sh in
                     Text(sh.displayName).tag(sh)
                 }
             }
             .controlSize(.small)
+            .help("Geometric profile of the rigid indenter tip.")
             Picker("Contact Mode", selection: b.contactMode) {
                 ForEach(IndenterContactModeModel.allCases) { cm in
                     Text(cm.displayName).tag(cm)
                 }
             }
             .controlSize(.small)
+            .help("Frictionless sliding vs sticky/no-slip contact constraint under the indenter tip.")
             HStack {
-                doubleField("Center cx", value: b.cx)
-                doubleField("Radius (a₀)", value: b.radiusA0)
+                doubleField("Center cx", value: b.cx, help: "Normalized horizontal center position of the tip along the top surface (0 = left edge, 0.5 = center, 1 = right edge).")
+                doubleField("Radius (a₀)", value: b.radiusA0, help: "Indenter tip radius (or half-width for flat punch) in lattice spacings a₀.")
             }
             HStack {
-                doubleField("Start Depth", value: b.startDepthA0)
-                doubleField("End Depth", value: b.endDepthA0)
+                doubleField("Start Depth", value: b.startDepthA0, help: "Initial indentation depth below the surface in a₀ (negative = above surface, 0 = touching).")
+                doubleField("End Depth", value: b.endDepthA0, help: "Final indentation depth in a₀. Set End < Start to retract / unload.")
             }
             HStack {
-                doubleField("Lateral Δx (a₀)", value: b.lateralStrokeA0)
-                intField("Steps", value: b.steps, range: 1...500)
+                doubleField("Lateral Δx (a₀)", value: b.lateralStrokeA0, help: "Horizontal scratch travel distance in a₀ across this stage (0 = pure vertical indentation).")
+                intField("Steps", value: b.steps, range: 1...500, help: "Number of discrete depth/scratch steps in this stage.")
             }
             HStack {
-                doubleField("Bottom Clamp", value: b.bottomClampThicknessA0)
-                doubleField("Penalty k", value: b.penaltyStiffness)
+                doubleField("Bottom Clamp", value: b.bottomClampThicknessA0, help: "Thickness (in a₀) of the fixed substrate layer clamped at the bottom of the indented block.")
+                doubleField("Penalty k", value: b.penaltyStiffness, help: "Contact penalty stiffness resisting atomic penetration into the rigid tip.")
             }
             if cfg.shape == .wedge {
-                doubleField("Half-Angle (°)", value: b.wedgeHalfAngleDeg)
+                doubleField("Half-Angle (°)", value: b.wedgeHalfAngleDeg, help: "Included half-angle of the wedge tip in degrees.")
             }
-            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing).controlSize(.small)
-            Toggle("Subsurface Cushion", isOn: b.cushionSubsurface).controlSize(.small)
+            Toggle("Adaptive Remeshing", isOn: b.enableRemeshing)
+                .controlSize(.small)
+                .help("Allow Delaunay edge flips beneath the indenter for subsurface dislocation nucleation.")
+            Toggle("Subsurface Cushion", isOn: b.cushionSubsurface)
+                .controlSize(.small)
+                .help("Add a softer/protected subsurface damping layer to suppress spurious boundary reflections near the bottom clamp.")
         }
         .proCard()
     }
@@ -641,50 +835,71 @@ public struct StageInspectorView: View {
     private func volterraEditor(cfg: VolterraStageConfig, onUpdate: @escaping (VolterraStageConfig) -> Void) -> some View {
         let b = Binding(get: { cfg }, set: onUpdate)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Volterra Cylinder / Peierls Study")
+            sectionHeader(
+                "Volterra Cylinder / Peierls Study",
+                helpTitle: "Volterra Dislocation & Peierls Stress",
+                summary: "Embeds an isolated edge dislocation (or dipole) inside a circular free core of radius R_free surrounded by a frozen elastic ring, and optionally loads it to measure the Peierls stress and core profile E(r), σ(r).",
+                tip: "• Core Shift = 0 (box center) vs 0.5 b (valley/hill site).\n• Cycle Amp: 0 = monotonic ramp; > 0 = glide +A → −A → 0.\n• Core Eig Every N: 0 = off.",
+                topic: .installingDislocations
+            )
             HStack {
-                doubleField("R_free (a₀)", value: b.rFreeA0)
+                doubleField("R_free (a₀)", value: b.rFreeA0, help: "Radius (in a₀) of the relaxed inner cylinder centered on the dislocation core. Atoms outside R_free are frozen or follow the far-field F̄.")
                 Picker("Load Mode", selection: b.loadMode) {
                     ForEach(CylinderLoadMode.allCases) { m in
                         Text(m.displayName).tag(m)
                     }
                 }
                 .controlSize(.small)
+                .help("Choose relaxation only (None) or far-field shear stress/strain loading to drive dislocation glide and measure Peierls stress.")
             }
             if cfg.loadMode != .none {
                 HStack {
-                    doubleField("α Start", value: b.alphaStart)
-                    doubleField("α End", value: b.alphaEnd)
+                    doubleField("α Start", value: b.alphaStart, help: "Starting far-field load parameter α (shear stress τ or shear strain γ depending on Load Mode).")
+                    doubleField("α End", value: b.alphaEnd, help: "Ending far-field load parameter α (caps |α| when Cycle Amp > 0).")
                 }
                 HStack {
-                    doubleField("Step", value: b.stepSize)
-                    doubleField("Core Shift (b)", value: b.coreShiftB)
+                    doubleField("Step", value: b.stepSize, help: "Load increment Δα between equilibrium solves.")
+                    doubleField("Core Shift (b)", value: b.coreShiftB, help: "Shifts the core along the glide plane by this many Burgers vectors b (0 = box center, 0.5 = half-period; switches between Peierls hill and valley).")
                 }
-                doubleField("Cycle Amp (b)", value: b.cycleAmplitudeB)
+                doubleField("Cycle Amp (b)", value: b.cycleAmplitudeB, hint: "0=off", help: "Peierls glide-cycle amplitude A in Burgers vectors: loads until core glides +A, reverses to −A, then returns to 0. 0 = monotonic ramp.")
                 HStack {
-                    doubleField("σ_xx", value: b.cylinderSigmaXX)
-                    doubleField("σ_yy", value: b.cylinderSigmaYY)
+                    doubleField("σ_xx", value: b.cylinderSigmaXX, help: "Target far-field normal stress σ_xx (--cyl-sxx) held during loading.")
+                    doubleField("σ_yy", value: b.cylinderSigmaYY, help: "Target far-field normal stress σ_yy (--cyl-syy) held during loading (e.g. −0.1 for core compression).")
                 }
-                Toggle("Step Remesh", isOn: b.stepRemesh).controlSize(.small)
-                Toggle("Average Stress Inside R_free", isOn: b.averageStress).controlSize(.small)
+                Toggle("Step Remesh", isOn: b.stepRemesh)
+                    .controlSize(.small)
+                    .help("Perform Delaunay remeshing at each loading step so the dislocation core glides smoothly.")
+                Toggle("Average Stress Inside R_free", isOn: b.averageStress)
+                    .controlSize(.small)
+                    .help("Iteratively adjust the ring deformation F̄ until the volume-averaged stress inside R_free matches (σ_xx, τ, σ_yy). Off = single-pass Cauchy–Born far-field.")
             } else if cfg.relaxMacroStress {
                 HStack {
-                    doubleField("Stress Tol", value: b.stressTol)
-                    intField("Max Macro Iters", value: b.maxMacroIters, range: 1...200)
+                    doubleField("Stress Tol", value: b.stressTol, help: "Convergence tolerance on the average stress inside R_free (--stress-tol).")
+                    intField("Max Macro Iters", value: b.maxMacroIters, range: 1...200, help: "Maximum outer macro-stress servo iterations (--max-macro-iters).")
                 }
             }
-            Toggle("Export Full Mesh", isOn: b.exportFullMesh).controlSize(.small)
-            Toggle("Relax Macro Stress", isOn: b.relaxMacroStress).controlSize(.small)
-            Toggle("Enable Remeshing", isOn: b.enableRemeshing).controlSize(.small)
+            Toggle("Export Full Mesh", isOn: b.exportFullMesh)
+                .controlSize(.small)
+                .help("Include frozen outer-ring elements in exported VTK snapshots instead of only the free core.")
+            Toggle("Relax Macro Stress", isOn: b.relaxMacroStress)
+                .controlSize(.small)
+                .help("Adjust far-field deformation F̄ during zero-load relaxation to zero out residual average stress inside R_free.")
+            Toggle("Enable Remeshing", isOn: b.enableRemeshing)
+                .controlSize(.small)
+                .help("Allow Delaunay edge flips inside the free core during Volterra relaxation.")
             HStack {
-                intField("Core Eig Every N", value: b.eigEvery, range: 0...1000)
-                Toggle("At Avalanches", isOn: b.eigAtAvalanche).controlSize(.small)
+                intField("Core Eig Every N", value: b.eigEvery, range: 0...1000, hint: "0=off", help: "Compute lowest stiffness eigenvalues of the free dislocation core every N steps (--eig-every). 0 = disabled.")
+                Toggle("At Avalanches", isOn: b.eigAtAvalanche)
+                    .controlSize(.small)
+                    .help("Compute core stiffness eigenvalues immediately when a glide/depinning jump occurs.")
             }
-            Toggle("Dislocation Dipole", isOn: b.dipoleEnabled).controlSize(.small)
+            Toggle("Dislocation Dipole", isOn: b.dipoleEnabled)
+                .controlSize(.small)
+                .help("Insert an opposite-sign ±b edge dislocation dipole separated by (dx, dy) instead of a single dislocation.")
             if cfg.dipoleEnabled {
                 HStack {
-                    intField("dx", value: b.dipoleDx, range: 1...200)
-                    intField("dy", value: b.dipoleDy, range: 1...200)
+                    intField("dx", value: b.dipoleDx, range: 1...200, help: "Horizontal separation between the +b and −b cores in lattice spacings a₀.")
+                    intField("dy", value: b.dipoleDy, range: 1...200, help: "Vertical slip-plane separation between the +b and −b cores in lattice spacings a₀.")
                 }
             }
         }
@@ -694,29 +909,39 @@ public struct StageInspectorView: View {
     private func surgeryEditor(cfg: SurgeryStageConfig, onUpdate: @escaping (SurgeryStageConfig) -> Void) -> some View {
         let b = Binding(get: { cfg }, set: onUpdate)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Mid-Pipeline Geometry Surgery")
+            sectionHeader(
+                "Mid-Pipeline Geometry Surgery",
+                helpTitle: "Mid-Pipeline Geometry Surgery",
+                summary: "Carves a new hole, notch, crack, or outer contour out of the deformed/pre-stressed checkpoint from the previous stage while keeping locked-in residual stress and dislocations.",
+                tip: "• Cutout center (cx, cy) and radii (rx, ry) are normalized fractions of the box dimensions.",
+                topic: .workflowSchemes
+            )
             Picker("Outer Shape", selection: b.outerShape) {
                 ForEach(OuterDomainShape.allCases) { sh in
                     Text(sh.displayName).tag(sh)
                 }
             }
             .controlSize(.small)
+            .help("Target outer boundary shape applied when re-carving the specimen.")
             Picker("Cutout Type", selection: b.cutout.type) {
                 ForEach(CutoutPrimitiveType.allCases) { ct in
                     Text(ct.displayName).tag(ct)
                 }
             }
             .controlSize(.small)
+            .help("Void, elliptical hole, edge notch, or crack primitive removed from the interior.")
             HStack {
-                doubleField("cx", value: b.cutout.cx)
-                doubleField("cy", value: b.cutout.cy)
+                doubleField("cx", value: b.cutout.cx, help: "Normalized horizontal center of the cutout (0–1).")
+                doubleField("cy", value: b.cutout.cy, help: "Normalized vertical center of the cutout (0–1).")
             }
             HStack {
-                doubleField("rx / w", value: b.cutout.rx)
-                doubleField("ry / h", value: b.cutout.ry)
+                doubleField("rx / w", value: b.cutout.rx, help: "Normalized horizontal radius or half-width of the cutout.")
+                doubleField("ry / h", value: b.cutout.ry, help: "Normalized vertical radius or half-height of the cutout.")
             }
-            doubleField("angle (°)", value: b.cutout.rotation_deg)
-            Toggle("Relax After Carving", isOn: b.relaxAfterCarve).controlSize(.small)
+            doubleField("angle (°)", value: b.cutout.rotation_deg, help: "In-plane rotation angle of the cutout in degrees.")
+            Toggle("Relax After Carving", isOn: b.relaxAfterCarve)
+                .controlSize(.small)
+                .help("Re-equilibrate atoms immediately after creating the new free surfaces.")
             Divider()
             boundaryRulesEditor(rules: b.boundaryRules)
         }
@@ -726,19 +951,32 @@ public struct StageInspectorView: View {
     private func stiffnessEditor(cfg: StiffnessStageConfig, onUpdate: @escaping (StiffnessStageConfig) -> Void) -> some View {
         let b = Binding(get: { cfg }, set: onUpdate)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Tangent Stiffness Eigenmodes")
-            Toggle("Evaluate on Upstream Checkpoint", isOn: b.evaluateOnUpstreamCheckpoint).controlSize(.small)
-            Toggle("Single α Snapshot", isOn: b.singleAlphaOnly).controlSize(.small)
-            Toggle("Unique Levels Only", isOn: b.uniqueLevelsOnly).controlSize(.small)
+            sectionHeader(
+                "Tangent Stiffness Eigenmodes",
+                helpTitle: "Tangent Stiffness Spectrum K(α)",
+                summary: "Computes the lowest eigenvalues λ₁, λ₂,… and soft-mode eigenvectors of the full Hessian stiffness matrix K = ∇²E—either directly on the upstream checkpoint or along a uniform α sweep.",
+                tip: "• λ₁ → 0 signals an elastic bifurcation or impending avalanche.\n• Respects FIXED_NODES masks from Volterra checkpoints.",
+                topic: .acousticAndStiffness
+            )
+            Toggle("Evaluate on Upstream Checkpoint", isOn: b.evaluateOnUpstreamCheckpoint)
+                .controlSize(.small)
+                .help("Run the eigensolver directly on the previous stage's final.chk (preserving dislocations and fixed-node masks).")
+            Toggle("Single α Snapshot", isOn: b.singleAlphaOnly)
+                .controlSize(.small)
+                .help("Compute the spectrum only at a single strain state rather than sweeping across [α Min, α Max].")
+            Toggle("Unique Levels Only", isOn: b.uniqueLevelsOnly)
+                .controlSize(.small)
+                .help("Deduplicate degenerate eigenvalue levels in the summary report.")
             if !cfg.singleAlphaOnly && !cfg.evaluateOnUpstreamCheckpoint {
                 HStack {
-                    doubleField("α Min", value: b.alphaMin)
-                    doubleField("α Max", value: b.alphaMax)
+                    doubleField("α Min", value: b.alphaMin, help: "Starting strain α for the standalone stiffness sweep.")
+                    doubleField("α Max", value: b.alphaMax, help: "Ending strain α for the standalone stiffness sweep.")
                 }
-                doubleField("Δα", value: b.dalpha)
+                doubleField("Δα", value: b.dalpha, help: "Strain step between consecutive eigenvalue solves.")
             }
             Button("Open Standalone Stiffness Study") { onOpenStiffnessTab() }
                 .controlSize(.small)
+                .help("Jump to the interactive Stiffness Study workspace (⌘4) for live mode inspection.")
         }
         .proCard()
     }
@@ -746,7 +984,13 @@ public struct StageInspectorView: View {
     private func acousticEditor(cfg: AcousticStageConfig, onUpdate: @escaping (AcousticStageConfig) -> Void) -> some View {
         let b = Binding(get: { cfg }, set: onUpdate)
         return VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Acoustic Stability Analysis")
+            sectionHeader(
+                "Acoustic Stability Analysis",
+                helpTitle: "Acoustic Tensor & Ellipticity Analysis",
+                summary: "Evaluates the homogeneous Cauchy–Born acoustic tensor Q(n) = n·C·n along a deformation path to locate loss of ellipticity (min det Q(n) → 0) and soft wave directions.",
+                tip: "• Fast analytical pre-check before running large FEM simulations.\n• Open the Acoustic Study tab (⌘3) for the interactive Poincaré disk.",
+                topic: .acousticAndStiffness
+            )
             Picker("Path Type", selection: b.pathType) {
                 Text("Simple Shear").tag("simple_shear")
                 Text("Pure Shear").tag("pure_shear")
@@ -754,34 +998,48 @@ public struct StageInspectorView: View {
                 Text("Uniaxial").tag("uniaxial")
             }
             .controlSize(.small)
+            .help("Homogeneous deformation path F(α) evaluated for acoustic stability.")
             HStack {
-                doubleField("α Min", value: b.alphaMin)
-                doubleField("α Max", value: b.alphaMax)
+                doubleField("α Min", value: b.alphaMin, help: "Minimum path parameter α.")
+                doubleField("α Max", value: b.alphaMax, help: "Maximum path parameter α.")
             }
             HStack {
-                doubleField("Δα", value: b.dalpha)
-                doubleField("Shear θ (°)", value: b.shearThetaDeg)
+                doubleField("Δα", value: b.dalpha, help: "Step increment along the deformation path.")
+                doubleField("Shear θ (°)", value: b.shearThetaDeg, help: "Slip-plane rotation angle θ in degrees (used for Rotated Shear).")
             }
-            Toggle("Elastic Constants Only", isOn: b.onlyElasticConstants).controlSize(.small)
+            Toggle("Elastic Constants Only", isOn: b.onlyElasticConstants)
+                .controlSize(.small)
+                .help("Compute only tangent elastic moduli C_ijkl at α = 0 without scanning the full stability path.")
             Button("Open Standalone Acoustic Study") { onOpenAcousticTab() }
                 .controlSize(.small)
+                .help("Jump to the interactive Acoustic Study workspace (⌘3) with Poincaré stability disk.")
         }
         .proCard()
     }
 
     private func stageHandoffCard(index idx: Int) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            sectionTitle("Stage Handoff Policy")
+            sectionHeader(
+                "Stage Handoff Policy",
+                helpTitle: "Checkpoint Handoff Between Stages",
+                summary: "Controls how this stage inherits geometry, reference configuration X₀, and plastic memory from the preceding stage's final.chk.",
+                tip: "• Re-anchor X₀ = ON for Relax → Load.\n• Re-anchor X₀ = OFF for cyclic hysteresis or Nanoindentation Load → Scratch → Unload.\n• Save final.chk = ON if another stage follows.",
+                topic: .boundaryConditionsIndenter
+            )
             Toggle("Continue from Previous Checkpoint", isOn: $scheme.stages[idx].handoff.usePreviousCheckpoint)
                 .controlSize(.small)
+                .help("Initialize this stage from the previous stage's final.chk (deformed positions, triangulation, and internal state) instead of a pristine lattice.")
             if scheme.stages[idx].handoff.usePreviousCheckpoint {
                 Toggle("Re-anchor Reference X₀ to Deformed State", isOn: $scheme.stages[idx].handoff.reanchorReference)
                     .controlSize(.small)
+                    .help("Reset boundary-displacement and contact reference X₀ to the incoming relaxed positions (--reanchor-reference=1). Turn OFF for cyclic reversals and indenter Scratch/Unload.")
                 Toggle("Reset Plastic Memory (Bauschinger Off)", isOn: $scheme.stages[idx].handoff.resetPlasticMemory)
                     .controlSize(.small)
+                    .help("Clear accumulated plastic slip/reference memory on entry (--reset-plastic-memory=1), disabling Bauschinger history carryover.")
             }
             Toggle("Save final.chk on Exit", isOn: $scheme.stages[idx].handoff.saveFinalCheckpoint)
                 .controlSize(.small)
+                .help("Write a binary final.chk when this stage finishes (--save-final-checkpoint=1) so downstream stages or future runs can resume from it.")
         }
         .proCard()
     }
@@ -791,29 +1049,29 @@ public struct StageInspectorView: View {
             // 1-Click BC templates
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    bcTemplateButton("Simple Shear") {
+                    bcTemplateButton("Simple Shear", help: "Bottom clamped (u = 0), top driven by simple shear X affine field.") {
                         rules.wrappedValue = [
                             BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: 2.0),
                             BoundaryZoneRuleModel(region: .top, kind: .affine, thickness_a0: 2.0, affine_mode: "simple_shear_x")
                         ]
                     }
-                    bcTemplateButton("Uniaxial Y") {
+                    bcTemplateButton("Uniaxial Y", help: "Bottom clamped (u = 0), top stretched/compressed along Y.") {
                         rules.wrappedValue = [
                             BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: 2.0),
                             BoundaryZoneRuleModel(region: .top, kind: .affine, thickness_a0: 2.0, affine_mode: "uniaxial_y")
                         ]
                     }
-                    bcTemplateButton("Pure Bending") {
+                    bcTemplateButton("Pure Bending", help: "Outer perimeter driven by Euler–Bernoulli pure bending field (normal_ratio = 0.3).") {
                         rules.wrappedValue = [
                             BoundaryZoneRuleModel(region: .outerPerimeter, kind: .affine, thickness_a0: 2.0, affine_mode: "bending", normal_ratio: 0.3)
                         ]
                     }
-                    bcTemplateButton("LEFM Mode I") {
+                    bcTemplateButton("LEFM Mode I", help: "Outer perimeter driven by asymptotic Mode I crack-tip K-field (normal_ratio = ν = 0.3).") {
                         rules.wrappedValue = [
                             BoundaryZoneRuleModel(region: .outerPerimeter, kind: .affine, thickness_a0: 2.0, affine_mode: "k_field_mode1", normal_ratio: 0.3)
                         ]
                     }
-                    bcTemplateButton("Dead Load") {
+                    bcTemplateButton("Dead Load", help: "Bottom clamped, top pulled by uniform dead-load shear traction t = α·(1, 0) with free top atoms.") {
                         rules.wrappedValue = [
                             BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: 2.0),
                             BoundaryZoneRuleModel(region: .top, kind: .traction, thickness_a0: 2.0, tx: 1.0, ty: 0.0)
@@ -830,6 +1088,7 @@ public struct StageInspectorView: View {
                             .labelsHidden()
                             .toggleStyle(.checkbox)
                             .controlSize(.mini)
+                            .help("Enable or temporarily disable this boundary zone rule.")
                         Picker("", selection: $rule.region) {
                             ForEach(BoundaryRegionSelector.allCases) { reg in
                                 Text(reg.rawValue).tag(reg)
@@ -837,6 +1096,7 @@ public struct StageInspectorView: View {
                         }
                         .labelsHidden()
                         .controlSize(.mini)
+                        .help("Surface strip, perimeter, hole rim, or custom normalized box to which this BC applies.")
                         Picker("", selection: $rule.kind) {
                             ForEach(BoundaryConditionKindModel.allCases) { k in
                                 Text(k.shortBadge).tag(k)
@@ -844,6 +1104,7 @@ public struct StageInspectorView: View {
                         }
                         .labelsHidden()
                         .controlSize(.mini)
+                        .help("Boundary condition type: free, fixed, roller, prescribed Δu, affine F(α), dead-load traction, or rigid force grip.")
                         Button {
                             if isExpanded { expandedRuleIDs.remove(rule.id) } else { expandedRuleIDs.insert(rule.id) }
                         } label: {
@@ -851,7 +1112,7 @@ public struct StageInspectorView: View {
                                 .font(.system(size: 10))
                         }
                         .buttonStyle(.borderless)
-                        .help("Edit rule parameters")
+                        .help("Expand or collapse detailed rule parameters.")
                         Button {
                             rules.wrappedValue.removeAll { $0.id == rule.id }
                             expandedRuleIDs.remove(rule.id)
@@ -860,37 +1121,38 @@ public struct StageInspectorView: View {
                                 .foregroundColor(AppTheme.statusError)
                         }
                         .buttonStyle(.borderless)
+                        .help("Delete this boundary rule.")
                     }
 
                     if isExpanded {
                         VStack(alignment: .leading, spacing: 5) {
                             if rule.region == .customBox {
                                 HStack {
-                                    doubleField("x min", value: $rule.box_x_min)
-                                    doubleField("x max", value: $rule.box_x_max)
+                                    doubleField("x min", value: $rule.box_x_min, help: "Normalized left edge of custom box zone (0–1).")
+                                    doubleField("x max", value: $rule.box_x_max, help: "Normalized right edge of custom box zone (0–1).")
                                 }
                                 HStack {
-                                    doubleField("y min", value: $rule.box_y_min)
-                                    doubleField("y max", value: $rule.box_y_max)
+                                    doubleField("y min", value: $rule.box_y_min, help: "Normalized bottom edge of custom box zone (0–1).")
+                                    doubleField("y max", value: $rule.box_y_max, help: "Normalized top edge of custom box zone (0–1).")
                                 }
                             } else {
-                                doubleField("Strip Thickness (a₀)", value: $rule.thickness_a0)
+                                doubleField("Strip Thickness (a₀)", value: $rule.thickness_a0, help: "Depth of the boundary strip inward from the surface in lattice spacings a₀.")
                             }
 
                             switch rule.kind {
                             case .fixed:
                                 HStack {
-                                    Toggle("Lock ux", isOn: $rule.lock_x).controlSize(.mini)
-                                    Toggle("Lock uy", isOn: $rule.lock_y).controlSize(.mini)
+                                    Toggle("Lock ux", isOn: $rule.lock_x).controlSize(.mini).help("Clamp horizontal displacement ux = 0.")
+                                    Toggle("Lock uy", isOn: $rule.lock_y).controlSize(.mini).help("Clamp vertical displacement uy = 0.")
                                 }
                             case .prescribed:
                                 HStack {
-                                    Toggle("Lock ux", isOn: $rule.lock_x).controlSize(.mini)
-                                    Toggle("Lock uy", isOn: $rule.lock_y).controlSize(.mini)
+                                    Toggle("Lock ux", isOn: $rule.lock_x).controlSize(.mini).help("Constrain horizontal displacement ux to α·ux·Ly.")
+                                    Toggle("Lock uy", isOn: $rule.lock_y).controlSize(.mini).help("Constrain vertical displacement uy to α·uy·Ly.")
                                 }
                                 HStack {
-                                    doubleField("ux / Ly", value: $rule.ux)
-                                    doubleField("uy / Ly", value: $rule.uy)
+                                    doubleField("ux / Ly", value: $rule.ux, help: "Horizontal grip displacement coefficient per unit α (scaled by Ly).")
+                                    doubleField("uy / Ly", value: $rule.uy, help: "Vertical grip displacement coefficient per unit α (scaled by Ly).")
                                 }
                             case .traction:
                                 Picker("Dead Load", selection: $rule.traction_mode) {
@@ -900,20 +1162,21 @@ public struct StageInspectorView: View {
                                     Text("Rim Shear (α·θ̂)").tag("circumferential_shear")
                                 }
                                 .controlSize(.mini)
+                                .help("Direction law for dead-load force control (α is nominal stress; atoms stay free).")
                                 if rule.traction_mode == "cartesian" {
                                     HStack {
-                                        doubleField("tx", value: $rule.tx)
-                                        doubleField("ty", value: $rule.ty)
+                                        doubleField("tx", value: $rule.tx, help: "X traction vector component per unit α.")
+                                        doubleField("ty", value: $rule.ty, help: "Y traction vector component per unit α.")
                                     }
                                 }
                             case .forceGrip:
                                 HStack {
-                                    doubleField("tx", value: $rule.tx)
-                                    doubleField("ty", value: $rule.ty)
+                                    doubleField("tx", value: $rule.tx, help: "X total-force direction coefficient on the rigid flat grip.")
+                                    doubleField("ty", value: $rule.ty, help: "Y total-force direction coefficient on the rigid flat grip.")
                                 }
                                 HStack {
-                                    Toggle("Hold ux", isOn: $rule.lock_x).controlSize(.mini)
-                                    Toggle("Hold uy", isOn: $rule.lock_y).controlSize(.mini)
+                                    Toggle("Hold ux", isOn: $rule.lock_x).controlSize(.mini).help("Prevent horizontal drift of the rigid force grip.")
+                                    Toggle("Hold uy", isOn: $rule.lock_y).controlSize(.mini).help("Prevent vertical drift of the rigid force grip.")
                                 }
                             case .affine:
                                 Picker("Affine Mode", selection: $rule.affine_mode) {
@@ -933,7 +1196,8 @@ public struct StageInspectorView: View {
                                     Text("Combined Shear+Normal").tag("combined_shear_normal")
                                 }
                                 .controlSize(.mini)
-                                doubleField("Normal Ratio / ν", value: $rule.normal_ratio)
+                                .help("Displacement gradient field applied to atoms inside this boundary strip.")
+                                doubleField("Normal Ratio / ν", value: $rule.normal_ratio, help: "Poisson ratio ν (for bending / LEFM K-fields) or normal-to-shear ratio (for combined shear + normal).")
                             case .free, .rollerX, .rollerY:
                                 EmptyView()
                             }
@@ -952,14 +1216,16 @@ public struct StageInspectorView: View {
                     .font(.caption)
             }
             .buttonStyle(.borderless)
+            .help("Append a new custom boundary zone rule.")
         }
     }
 
-    private func bcTemplateButton(_ title: String, action: @escaping () -> Void) -> some View {
+    private func bcTemplateButton(_ title: String, help: String, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(.bordered)
             .controlSize(.mini)
             .fixedSize()
+            .help(help)
     }
 
     // MARK: Results Inspector
@@ -969,13 +1235,19 @@ public struct StageInspectorView: View {
             inspectorHeader(title: "Combined Results", subtitle: "Stitched telemetry & outputs", icon: "chart.xyaxis.line")
 
             VStack(alignment: .leading, spacing: 8) {
-                sectionTitle("Output Actions")
+                sectionHeader(
+                    "Output Actions",
+                    helpTitle: "Run Folder & Export",
+                    summary: "Open the timestamped run directory containing per-stage CSV logs, VTK snapshots, and checkpoints, or export the stitched multi-stage curve.",
+                    topic: .workflowSchemes
+                )
                 Button(action: onRevealRunFolder) {
                     Label("Reveal Run Folder in Finder", systemImage: "folder")
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .controlSize(.small)
                 .disabled(runner.runRootDirectory.isEmpty)
+                .help("Open the current workflow run directory in Finder (⌘⇧O).")
 
                 Button(action: onExportStitchedCSV) {
                     Label("Export Stitched Curve CSV…", systemImage: "square.and.arrow.up")
@@ -983,6 +1255,7 @@ public struct StageInspectorView: View {
                 }
                 .controlSize(.small)
                 .disabled(runner.stitchedPoints.isEmpty)
+                .help("Save the combined multi-stage stress, energy, and eigenvalue telemetry as a single CSV file.")
             }
             .proCard()
 
@@ -1040,6 +1313,27 @@ public struct StageInspectorView: View {
             .foregroundColor(AppTheme.textSecondary)
     }
 
+    private func sectionHeader(
+        _ title: String,
+        helpTitle: String,
+        summary: String,
+        tip: String? = nil,
+        topic: DocumentationTopic? = nil
+    ) -> some View {
+        HStack(spacing: 6) {
+            sectionTitle(title)
+            Spacer(minLength: 4)
+            HelpPopoverButton(
+                title: helpTitle,
+                summary: summary,
+                formulaOrTip: tip,
+                docTopic: topic,
+                arrowEdge: .leading,
+                onOpenDocs: onOpenDocs
+            )
+        }
+    }
+
     @ViewBuilder
     private func issueBanners(_ issues: [StageValidationIssue]) -> some View {
         ForEach(issues) { issue in
@@ -1088,26 +1382,61 @@ public struct StageInspectorView: View {
         }
     }
 
-    private func doubleField(_ label: String, value: Binding<Double>) -> some View {
+    private func doubleField(
+        _ label: String,
+        value: Binding<Double>,
+        hint: String? = nil,
+        help: String? = nil
+    ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundColor(AppTheme.textSecondary)
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(AppTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if let hint, !hint.isEmpty {
+                    Spacer(minLength: 2)
+                    Text(hint)
+                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(AppTheme.textSecondary.opacity(0.85))
+                        .fixedSize()
+                }
+            }
             DoubleField(title: "", value: value, width: nil)
                 .controlSize(.small)
                 .font(.system(size: 11, design: .monospaced))
         }
+        .help(help ?? "")
     }
 
-    private func intField(_ label: String, value: Binding<Int>, range: ClosedRange<Int>) -> some View {
+    private func intField(
+        _ label: String,
+        value: Binding<Int>,
+        range: ClosedRange<Int>,
+        hint: String? = nil,
+        help: String? = nil
+    ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundColor(AppTheme.textSecondary)
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(AppTheme.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if let hint, !hint.isEmpty {
+                    Spacer(minLength: 2)
+                    Text(hint)
+                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                        .foregroundColor(AppTheme.textSecondary.opacity(0.85))
+                        .fixedSize()
+                }
+            }
             IntField(title: "", value: value, width: nil, minValue: range.lowerBound, maxValue: range.upperBound)
                 .controlSize(.small)
                 .font(.system(size: 11, design: .monospaced))
         }
+        .help(help ?? "")
     }
 
     private func pickCheckpointFile() {

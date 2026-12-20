@@ -56,6 +56,7 @@ public struct HelpPopoverButton: View {
     public let summary: String
     public var formulaOrTip: String? = nil
     public var docTopic: DocumentationTopic? = nil
+    public var arrowEdge: Edge = .trailing
     public var onOpenDocs: ((DocumentationTopic) -> Void)? = nil
     
     @State private var isPresented: Bool = false
@@ -65,45 +66,54 @@ public struct HelpPopoverButton: View {
         summary: String,
         formulaOrTip: String? = nil,
         docTopic: DocumentationTopic? = nil,
+        arrowEdge: Edge = .trailing,
         onOpenDocs: ((DocumentationTopic) -> Void)? = nil
     ) {
         self.title = title
         self.summary = summary
         self.formulaOrTip = formulaOrTip
         self.docTopic = docTopic
+        self.arrowEdge = arrowEdge
         self.onOpenDocs = onOpenDocs
     }
     
     public var body: some View {
         Button(action: { isPresented.toggle() }) {
             Image(systemName: "questionmark.circle")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(BlueHour.ice.opacity(0.85))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(AppTheme.textSecondary)
         }
         .buttonStyle(.plain)
         .help("Click for explanation: \(title)")
-        .popover(isPresented: $isPresented, arrowEdge: .trailing) {
+        .popover(isPresented: $isPresented, arrowEdge: arrowEdge) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "lightbulb.fill")
-                        .foregroundColor(Color(red: 1.0, green: 0.82, blue: 0.35))
+                        .foregroundColor(Color(red: 0.92, green: 0.68, blue: 0.14))
                     Text(title)
                         .font(.system(size: 12.5, weight: .bold))
-                        .foregroundColor(BlueHour.ice)
+                        .foregroundColor(AppTheme.textPrimary)
                 }
                 
                 Text(summary)
                     .font(.system(size: 11.5))
-                    .foregroundColor(.primary)
+                    .foregroundColor(AppTheme.textPrimary)
                     .fixedSize(horizontal: false, vertical: true)
                 
                 if let tip = formulaOrTip, !tip.isEmpty {
                     Text(tip)
                         .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                        .foregroundColor(Color(red: 0.45, green: 0.92, blue: 0.62))
+                        .foregroundColor(AppTheme.textPrimary)
                         .padding(7)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(BlueHour.midnight.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
+                        .background(
+                            RoundedRectangle(cornerRadius: 6)
+                                .fill(AppTheme.elevatedSurface.opacity(0.65))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(AppTheme.border, lineWidth: 0.8)
+                        )
                 }
                 
                 if let topic = docTopic, let openAction = onOpenDocs {
@@ -120,7 +130,7 @@ public struct HelpPopoverButton: View {
             }
             .padding(12)
             .frame(width: 320)
-            .background(BlueHour.windowBackground)
+            .background(AppTheme.windowBackground)
         }
     }
 }

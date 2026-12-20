@@ -482,7 +482,11 @@ struct ContentView: View {
             } else if appTab == .batchSweep {
                 BatchSweepView(
                     scheme: $workflowScheme,
-                    sweepRunner: batchSweepRunner
+                    sweepRunner: batchSweepRunner,
+                    onOpenDocs: { topic in
+                        selectedDocTopic = topic
+                        showDocsSheet = true
+                    }
                 )
             } else if appTab == .acousticStudy {
                 AcousticStudyView()

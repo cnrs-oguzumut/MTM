@@ -4,6 +4,7 @@ import AppKit
 public struct BatchSweepView: View {
     @Binding var scheme: WorkflowScheme
     @ObservedObject var sweepRunner: BatchSweepRunner
+    public var onOpenDocs: ((DocumentationTopic) -> Void)? = nil
 
     @State private var selectedRunIDs: Set<String> = []
     @State private var searchText: String = ""
@@ -79,9 +80,20 @@ public struct BatchSweepView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("SAMPLING & AXES")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundColor(AppTheme.textSecondary)
+                    HStack(spacing: 6) {
+                        Text("SAMPLING & AXES")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(AppTheme.textSecondary)
+                        Spacer(minLength: 4)
+                        HelpPopoverButton(
+                            title: "Batch Sweep Sampling & Axes",
+                            summary: "Sweeps one or more specimen or stage parameters across your current Workflow Scheme to launch tens or thousands of simulations automatically.",
+                            formulaOrTip: "• Cartesian Grid: runs every combination of axis values.\n• Latin Hypercube: space-filling random sampling of N runs across ranges.",
+                            docTopic: .batchSweeps,
+                            arrowEdge: .trailing,
+                            onOpenDocs: onOpenDocs
+                        )
+                    }
 
                     Picker("Mode", selection: combinationBinding) {
                         Text("Cartesian Grid").tag(0)
@@ -89,6 +101,7 @@ public struct BatchSweepView: View {
                     }
                     .pickerStyle(.segmented)
                     .controlSize(.small)
+                    .help("Cartesian Grid runs the full product of all axes; Latin Hypercube draws N space-filling samples across the parameter box.")
 
                     if case .latinHypercube(let n, let seed) = scheme.sweep.combinationMode {
                         HStack {
@@ -99,6 +112,7 @@ public struct BatchSweepView: View {
                             ), width: 80, minValue: 1, maxValue: 10_000)
                             .controlSize(.small)
                         }
+                        .help("Total number of Latin Hypercube samples (runs) drawn across all enabled axes.")
                     }
 
                     ForEach($scheme.sweep.axes) { $axis in
@@ -113,29 +127,46 @@ public struct BatchSweepView: View {
                             .font(.caption.weight(.semibold))
                     }
                     .buttonStyle(.borderless)
+                    .help("Add another parameter dimension to sweep (e.g. random seed, Nx/Ny, β, step size, or α end).")
                 }
                 .proCard()
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("COMPUTE & STORAGE")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundColor(AppTheme.textSecondary)
+                    HStack(spacing: 6) {
+                        Text("COMPUTE & STORAGE")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(AppTheme.textSecondary)
+                        Spacer(minLength: 4)
+                        HelpPopoverButton(
+                            title: "Parallel Workers & Disk Storage",
+                            summary: "Controls CPU parallelism and disk footprint for large parameter sweeps.",
+                            formulaOrTip: "• Keep Workers × OMP/Worker ≤ logical CPU cores to avoid contention.\n• Compact Mode skips VTK & intermediate .chk files.\n• Shared Prefix Cache reuses identical early stages across runs.",
+                            docTopic: .batchSweeps,
+                            arrowEdge: .trailing,
+                            onOpenDocs: onOpenDocs
+                        )
+                    }
 
                     Stepper("Workers: \(scheme.sweep.maxParallelWorkers)", value: $scheme.sweep.maxParallelWorkers, in: 1...max(1, ProcessInfo.processInfo.activeProcessorCount))
                         .font(.caption)
+                        .help("Maximum number of independent sweep simulations executed simultaneously.")
                     Stepper("OMP / Worker: \(scheme.sweep.ompThreadsPerWorker)", value: $scheme.sweep.ompThreadsPerWorker, in: 1...max(1, ProcessInfo.processInfo.activeProcessorCount))
                         .font(.caption)
+                        .help("OpenMP threads allocated to each concurrent simulation worker.")
 
                     let totalThreads = scheme.sweep.maxParallelWorkers * scheme.sweep.ompThreadsPerWorker
                     let cores = ProcessInfo.processInfo.activeProcessorCount
                     Text("Core budget: \(totalThreads) / \(cores) logical cores")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundColor(totalThreads > cores ? AppTheme.statusWarning : AppTheme.textSecondary)
+                        .help("Total active thread budget (Workers × OMP/Worker) compared to available logical CPU cores.")
 
                     Toggle("Compact Disk Mode (skip VTK & intermediate .chk)", isOn: $scheme.sweep.compactDiskMode)
                         .controlSize(.small)
+                        .help("Pass --compact-output=1 to suppress VTK snapshots and intermediate checkpoints, keeping only CSV telemetry.")
                     Toggle("Cache Shared Prefix Stages", isOn: $scheme.sweep.reuseSharedPrefixStages)
                         .controlSize(.small)
+                        .help("Run identical leading stages (e.g. shared relaxation) once into _shared_prefix/ and reuse their final.chk across all downstream sweep runs.")
                 }
                 .proCard()
 
@@ -173,13 +204,16 @@ public struct BatchSweepView: View {
                         .buttonStyle(.borderedProminent)
                         .controlSize(.regular)
                         .disabled(scheme.sweep.estimatedRunCount == 0 || scheme.stages.filter(\.isEnabled).isEmpty)
+                        .help("Compile all sweep combinations and launch the bounded parallel worker pool.")
 
                         HStack {
                             Button("Resume Folder…") { resumeFromFolder() }
                                 .controlSize(.small)
+                                .help("Select an existing sweep output folder to resume unfinished runs from sweep_manifest.jsonl.")
                             Button("Retry Failed") { sweepRunner.retryFailed() }
                                 .controlSize(.small)
                                 .disabled(sweepRunner.failedRuns == 0)
+                                .help("Re-queue all runs that exited with a failure status.")
                         }
                     }
                 }
@@ -195,6 +229,7 @@ public struct BatchSweepView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Toggle("", isOn: axis.isEnabled).labelsHidden().controlSize(.mini)
+                    .help("Include or temporarily exclude this axis from the sweep.")
                 Picker("", selection: axis.key) {
                     ForEach(availableKeys) { k in
                         Text(k.displayTitle).tag(k)
@@ -202,6 +237,7 @@ public struct BatchSweepView: View {
                 }
                 .labelsHidden()
                 .controlSize(.mini)
+                .help("Specimen or stage parameter varied along this axis.")
                 Button {
                     scheme.sweep.axes.removeAll { $0.id == a.id }
                 } label: {
@@ -210,20 +246,27 @@ public struct BatchSweepView: View {
                         .foregroundColor(AppTheme.statusError)
                 }
                 .buttonStyle(.borderless)
+                .help("Remove this sweep axis.")
             }
 
             switch a.spec {
             case .intRange(let start, let end, let step):
                 HStack(spacing: 4) {
                     miniInt("Start", value: Binding(get: { start }, set: { axis.spec.wrappedValue = .intRange(start: $0, end: end, step: step) }))
+                        .help("First integer value in the range (inclusive).")
                     miniInt("End", value: Binding(get: { end }, set: { axis.spec.wrappedValue = .intRange(start: start, end: $0, step: step) }))
+                        .help("Last integer value in the range (inclusive).")
                     miniInt("Step", value: Binding(get: { step }, set: { axis.spec.wrappedValue = .intRange(start: start, end: end, step: max(1, $0)) }))
+                        .help("Increment between consecutive integer values.")
                 }
             case .linearRange(let lo, let hi, let count):
                 HStack(spacing: 4) {
                     miniDouble("Min", value: Binding(get: { lo }, set: { axis.spec.wrappedValue = .linearRange(min: $0, max: hi, count: count) }))
+                        .help("Lower bound of the linear sweep range.")
                     miniDouble("Max", value: Binding(get: { hi }, set: { axis.spec.wrappedValue = .linearRange(min: lo, max: $0, count: count) }))
+                        .help("Upper bound of the linear sweep range.")
                     miniInt("N", value: Binding(get: { count }, set: { axis.spec.wrappedValue = .linearRange(min: lo, max: hi, count: max(1, $0)) }))
+                        .help("Number of evenly spaced points between Min and Max.")
                 }
             case .explicitValues(let vals):
                 TextField("0.001, 0.002, 0.005", text: Binding(
@@ -236,11 +279,15 @@ public struct BatchSweepView: View {
                 ))
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.mini)
+                .help("List explicit values separated by commas (or semicolons when using decimal commas, e.g. 0,001; 0,005).")
             case .randomUniform(let lo, let hi, let count, let seed):
                 HStack(spacing: 4) {
                     miniDouble("Min", value: Binding(get: { lo }, set: { axis.spec.wrappedValue = .randomUniform(min: $0, max: hi, count: count, rngSeed: seed) }))
+                        .help("Lower bound of the uniform random distribution.")
                     miniDouble("Max", value: Binding(get: { hi }, set: { axis.spec.wrappedValue = .randomUniform(min: lo, max: $0, count: count, rngSeed: seed) }))
+                        .help("Upper bound of the uniform random distribution.")
                     miniInt("N", value: Binding(get: { count }, set: { axis.spec.wrappedValue = .randomUniform(min: lo, max: hi, count: max(1, $0), rngSeed: seed) }))
+                        .help("Number of random samples drawn from [Min, Max].")
                 }
             }
         }

@@ -94,7 +94,8 @@ public struct WorkflowWorkspaceView: View {
                         if !previewManager.isGeneratingPreview {
                             refreshMeshPreview()
                         }
-                    }
+                    },
+                    onOpenDocs: onOpenDocs
                 )
                 .frame(minWidth: 260, idealWidth: 305, maxWidth: 380)
             }
