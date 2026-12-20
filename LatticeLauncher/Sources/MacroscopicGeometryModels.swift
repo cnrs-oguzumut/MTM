@@ -1613,6 +1613,12 @@ public struct MacroscopicGeometryConfigModel: Codable, Equatable {
             case "circumferential_shear", "torsion":
                 rimTorque = true
                 continue
+            case "bending_moment":
+                // Self-equilibrated linear couple per edge (zero net force); Left + Right cancel net moment.
+                if r.region == .right { moment += (ly * ly) / 6.0 }
+                else if r.region == .left { moment -= (ly * ly) / 6.0 }
+                scale += 0.5 * ly
+                continue
             default:
                 break
             }
@@ -1841,6 +1847,12 @@ public struct MacroscopicGeometryConfigModel: Codable, Equatable {
         case "radial_inward", "biaxial_compression": return (-rx, -ry)
         case "pure_shear": return (rx, -ry)
         case "circumferential_shear", "torsion": return (-ry, rx)
+        case "bending":
+            let bx = xHat - 0.5, by = yHat - 0.5
+            return (-2.0 * bx * by, bx * bx + 0.3 * by * by)
+        case "bending_finite":
+            let bx = xHat - 0.5, by = yHat - 0.5
+            return (-2.0 * bx * by, bx * bx)
         case "uniaxial_y": return (0.0, yHat)
         case "uniaxial_x": return (xHat, 0.0)
         case "simple_shear_y": return (0.0, xHat)

@@ -1036,7 +1036,7 @@ public struct DocumentationCenterSheet: View {
             docCard(
                 title: "New Mechanics BCs & Indenter Ramps",
                 lines: [
-                    "• Pure Bending (bending): applies linear bending curvature across outer-perimeter grips.",
+                    "• Pure Bending Modes: (1) Finite-Rotation Arc (bending_finite, Left/Right ends, exact zero neutral-axis stretch, free top/bottom), (2) Small-Strain Euler–Bernoulli (bending, Left/Right ends, ν = normal_ratio), (3) Micro-Cantilever (Left fixed, Right uy prescribed with ux free), (4) 3-Point Bending (bottom-left pin + bottom-right rollerX + center Nanoindenter punch), and (5) Moment-Controlled Dead Load (traction_mode = bending_moment, self-equilibrated linear couple on Left/Right ends).",
                     "• LEFM Crack-Tip K-Field (k_field_mode1 / k_field_mode2): drives asymptotic Mode I / Mode II displacement fields on the perimeter.",
                     "• Combined Shear + Normal Confinement (combined_shear_normal): couples shear loading with prescribed normal_ratio.",
                     "• Indenter Load / Scratch / Unload: ramps depth linearly from start_depth_a0 to end_depth_a0 while optionally translating laterally by lateral_stroke_a0."

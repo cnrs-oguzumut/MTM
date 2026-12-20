@@ -442,6 +442,7 @@ extension GeometryBuilderView {
                                         Text("Pressure Pull (+α·n)").tag("radial_outward")
                                         Text("Pressure Push (−α·n)").tag("radial_inward")
                                         Text("Rim Shear (α·θ̂)").tag("circumferential_shear")
+                                        Text("Bending Moment M(α)").tag("bending_moment")
                                     }
                                     .controlSize(.mini)
                                     Text("Strip:").font(.caption2)
@@ -472,6 +473,8 @@ extension GeometryBuilderView {
                                     Text("Radial Outward (+ε_r)").tag("radial_outward")
                                     Text("Radial Inward (-ε_r)").tag("radial_inward")
                                     Text("Circumferential Torsion").tag("circumferential_shear")
+                                    Text("Pure Bending (Finite Arc)").tag("bending_finite")
+                                    Text("Pure Bending (Small-Strain)").tag("bending")
                                     Text("Biaxial (legacy = Radial Outward)").tag("biaxial")
                                 }
                                 .controlSize(.mini)
@@ -550,6 +553,15 @@ extension GeometryBuilderView {
                     .help(hasEnabledAreaCutout
                           ? "Outer boundary clamped, internal pressure p = α on every hole rim (cavity expansion)."
                           : "Add a hole (circle, ellipse or polygon cutout) first.")
+                    selectableChipButton(title: "Bending Moment M = α", isSelected: false) {
+                        setDeadLoad([
+                            BoundaryZoneRuleModel(region: .left, kind: .traction, thickness_a0: 2.0, ux: 0.0, uy: 0.0,
+                                                  traction_mode: "bending_moment", tx: 0.0, ty: 0.0),
+                            BoundaryZoneRuleModel(region: .right, kind: .traction, thickness_a0: 2.0, ux: 0.0, uy: 0.0,
+                                                  traction_mode: "bending_moment", tx: 0.0, ty: 0.0)
+                        ])
+                    }
+                    .help("Self-equilibrated linear bending-moment dead load on left and right ends (top & bottom free, zero net force/torque).")
                 }
             }
             if let issue = config.tractionBalanceIssue {

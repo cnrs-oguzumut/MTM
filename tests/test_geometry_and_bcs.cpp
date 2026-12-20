@@ -44,21 +44,22 @@ struct StudioTestMesh {
     std::function<double(double)> d2pot;
 };
 
-StudioTestMesh build_studio_square_mesh(const MacroscopicGeometryConfig& cfg_in, int nx, int ny) {
+StudioTestMesh build_studio_mesh(const MacroscopicGeometryConfig& cfg_in, int nx, int ny,
+                                const std::string& lattice_type, double beta) {
     StudioTestMesh m;
     m.cfg = cfg_in;
     m.cfg.enabled = true;
     m.cfg.a0 = 1.0;
 
-    energy_functions::set_parameters(-0.25, 5.0);
+    energy_functions::set_parameters(beta, 5.0);
     set_reference_frame(ReferenceFrame::SquareZ2);
     m.pot = [](double) { return 0.0; };
     m.dpot = [](double) { return 0.0; };
     m.d2pot = [](double) { return 0.0; };
     m.a0 = 1.0;
-    m.setup = make_reference_setup("square", 3, m.a0, 1.86602540378444, m.pot);
+    m.setup = make_reference_setup(lattice_type, 3, m.a0, 1.86602540378444, m.pot);
 
-    auto [raw_pts, domain] = m.cfg.generateMicrostructureLattice("square", nx, ny, m.a0, 0.0, 3);
+    auto [raw_pts, domain] = m.cfg.generateMicrostructureLattice(lattice_type, nx, ny, m.a0, 0.0, 3);
     m.cfg.setPhysicalBoundsFromPoints(raw_pts, m.a0);
     m.points_ref = m.cfg.carveLatticePoints(raw_pts, m.a0);
     m.points = m.points_ref;
@@ -86,6 +87,10 @@ StudioTestMesh build_studio_square_mesh(const MacroscopicGeometryConfig& cfg_in,
         el.setExternalDeformation(Eigen::Matrix2d::Identity());
     }
     return m;
+}
+
+StudioTestMesh build_studio_square_mesh(const MacroscopicGeometryConfig& cfg_in, int nx, int ny) {
+    return build_studio_mesh(cfg_in, nx, ny, "square", -0.25);
 }
 
 void test_dead_load_traction_fd() {
@@ -498,6 +503,255 @@ void test_new_mechanics_bcs_and_indenter_ramp() {
     std::cout << "[PASS] New mechanics BCs (bending, k_field_mode1/2, combined_shear_normal, indenter ramp) verified." << std::endl;
 }
 
+void test_finite_rotation_pure_bending() {
+    MacroscopicGeometryConfig cfg;
+    cfg.outer_shape = OuterDomainShapeType::Rectangle;
+
+    BoundaryZoneRule left, right;
+    left.enabled = true;
+    left.region = BoundaryRegionType::LeftEdge;
+    left.kind = BoundaryConditionKind::AffineDeformation;
+    left.affine_mode = "bending_finite";
+    left.thickness_a0 = 1.5;
+
+    right.enabled = true;
+    right.region = BoundaryRegionType::RightEdge;
+    right.kind = BoundaryConditionKind::AffineDeformation;
+    right.affine_mode = "bending_finite";
+    right.thickness_a0 = 1.5;
+
+    cfg.boundary_rules = {left, right};
+    StudioTestMesh m = build_studio_square_mesh(cfg, 16, 8);
+
+    const double alpha = 0.25;
+    const double kappa = alpha * (2.0 / std::max(m.cfg.Ly, 1.0));
+    const double xc = m.cfg.x_min + 0.5 * m.cfg.Lx;
+    const double yc = m.cfg.y_min + 0.5 * m.cfg.Ly;
+
+    m.cfg.applyLoadStep(m.points, m.points_ref, m.bc_role, m.bc_vel, alpha, alpha, true, 42, 0.0);
+
+    // Driven nodes lie on the exact circular-arc map with zero neutral-axis stretch
+    for (size_t i = 0; i < m.points.size(); ++i) {
+        if (m.bc_role[i] != 2) continue;
+        const double rx = m.points_ref[i].coord.x() - xc;
+        const double ry = m.points_ref[i].coord.y() - yc;
+        const double th = kappa * rx;
+        const double R = 1.0 / kappa;
+        const double expected_x = xc + (R - ry) * std::sin(th);
+        const double expected_y = yc + R - (R - ry) * std::cos(th);
+        MTM_CHECK_NEAR(m.points[i].coord.x(), expected_x, 1e-10);
+        MTM_CHECK_NEAR(m.points[i].coord.y(), expected_y, 1e-10);
+    }
+
+    // Zero inverted elements after warm-start
+    for (size_t ei : m.active_elements) {
+        const auto& el = m.elements[ei];
+        const Eigen::Vector2d& p0 = m.points[el.getNodeIndex(0)].coord;
+        const Eigen::Vector2d& p1 = m.points[el.getNodeIndex(1)].coord;
+        const Eigen::Vector2d& p2 = m.points[el.getNodeIndex(2)].coord;
+        const double signed_area2 = (p1.x() - p0.x()) * (p2.y() - p0.y()) -
+                                    (p2.x() - p0.x()) * (p1.y() - p0.y());
+        MTM_CHECK(signed_area2 > 0.0);
+    }
+
+    const int n_vars = static_cast<int>(m.interior_mapping.size());
+    map_points_to_solver_array(m.x, m.points, m.interior_mapping, n_vars);
+    UserData ud(m.points, m.elements, *m.setup.calc, m.pot, m.dpot, m.setup.zero,
+                m.a0, m.F_ext, m.interior_mapping, m.full_mapping, m.active_elements, false, &m.d2pot);
+    ud.macro_geom_ptr = &m.cfg;
+    ud.current_alpha = alpha;
+
+    configure_relaxation_solver(PreconditionedLBFGSOptions{}, 0);
+    relax_configuration(m.x, &ud, 14);
+    map_solver_array_to_points(m.x, m.points, m.interior_mapping, n_vars);
+
+    double e_eq = 0.0;
+    alglib::real_1d_array g_eq;
+    g_eq.setlength(2 * n_vars);
+    minimize_energy_with_triangles(m.x, e_eq, g_eq, &ud);
+    MTM_CHECK(std::isfinite(e_eq));
+    const double M_eq = m.cfg.computeBendingMoment(&ud, m.points);
+    MTM_CHECK(std::isfinite(M_eq) && M_eq > 0.0);
+    std::cout << "[PASS] Finite-rotation pure bending verified (alpha=" << alpha
+              << ", E=" << e_eq << ", M=" << M_eq << ")." << std::endl;
+}
+
+void test_bending_moment_dead_load_traction() {
+    auto run_lattice = [](const std::string& lattice_type, double beta) {
+        MacroscopicGeometryConfig cfg;
+        cfg.outer_shape = OuterDomainShapeType::Rectangle;
+
+        BoundaryZoneRule left, right;
+        left.enabled = true;
+        left.region = BoundaryRegionType::LeftEdge;
+        left.kind = BoundaryConditionKind::PrescribedTraction;
+        left.traction_mode = "bending_moment";
+        left.thickness_a0 = 1.5;
+
+        right.enabled = true;
+        right.region = BoundaryRegionType::RightEdge;
+        right.kind = BoundaryConditionKind::PrescribedTraction;
+        right.traction_mode = "bending_moment";
+        right.thickness_a0 = 1.5;
+
+        cfg.boundary_rules = {left, right};
+        StudioTestMesh m = build_studio_mesh(cfg, 14, 8, lattice_type, beta);
+        MTM_CHECK(m.cfg.finalizeBoundaryTractions(m.points_ref, m.elements));
+        MTM_CHECK(m.cfg.hasExternalTractionForces());
+        MTM_CHECK(m.cfg.traction_anchor_active);
+
+        const int n_vars = static_cast<int>(m.interior_mapping.size());
+        const double alpha = 0.03;
+        UserData ud(m.points, m.elements, *m.setup.calc, m.pot, m.dpot, m.setup.zero,
+                    m.a0, m.F_ext, m.interior_mapping, m.full_mapping, m.active_elements, false, &m.d2pot);
+        ud.macro_geom_ptr = &m.cfg;
+        ud.current_alpha = alpha;
+
+        // FD gradient check on a small representative subset + all boundary DOFs
+        alglib::real_1d_array g0, gt, xt;
+        g0.setlength(2 * n_vars);
+        gt.setlength(2 * n_vars);
+        xt.setlength(2 * n_vars);
+        for (int i = 0; i < 2 * n_vars; ++i) xt[i] = m.x[i];
+        double f0 = 0.0;
+        minimize_energy_with_triangles(m.x, f0, g0, &ud);
+        const double h = 1e-6;
+        for (int q = 0; q < 2 * n_vars; ++q) {
+            const double orig = xt[q];
+            double fp = 0.0, fm = 0.0;
+            xt[q] = orig + h;
+            minimize_energy_with_triangles(xt, fp, gt, &ud);
+            xt[q] = orig - h;
+            minimize_energy_with_triangles(xt, fm, gt, &ud);
+            xt[q] = orig;
+            const double fd = (fp - fm) / (2.0 * h);
+            const double scale = std::max(1.0, std::abs(g0[q]) + std::abs(fd));
+            MTM_CHECK(std::abs(g0[q] - fd) <= 1e-6 * scale);
+        }
+
+        configure_relaxation_solver(PreconditionedLBFGSOptions{}, 0);
+        relax_configuration(m.x, &ud, 15);
+        map_solver_array_to_points(m.x, m.points, m.interior_mapping, n_vars);
+        double e_eq = 0.0;
+        minimize_energy_with_triangles(m.x, e_eq, g0, &ud);
+        const double M_eq = m.cfg.computeBendingMoment(&ud, m.points);
+        MTM_CHECK(std::isfinite(M_eq) && M_eq > 0.0);
+
+        // Beam smiles upward under positive moment: midspan y - end mean y > 0
+        double y_mid = 0.0, y_ends = 0.0;
+        int n_mid = 0, n_ends = 0;
+        const double xc = m.cfg.x_min + 0.5 * m.cfg.Lx;
+        for (size_t i = 0; i < m.points.size(); ++i) {
+            const double dx = std::abs(m.points_ref[i].coord.x() - xc);
+            const double dy = m.points[i].coord.y() - m.points_ref[i].coord.y();
+            if (dx < 1.2 * m.a0) { y_mid += dy; ++n_mid; }
+            if (dx > 0.42 * m.cfg.Lx) { y_ends += dy; ++n_ends; }
+        }
+        MTM_CHECK(n_mid > 0 && n_ends > 0);
+        const double camber = (y_mid / n_mid) - (y_ends / n_ends);
+        // Positive bending moment: compression at top (sigma_xx < 0), tension at bottom (sigma_xx > 0)
+        // means beam bends into a smile (center curves downward relative to ends, dy_mid < dy_ends).
+        MTM_CHECK(camber < 0.0);
+        std::cout << "[PASS] bending_moment dead-load traction (" << lattice_type
+                  << ") verified (M=" << M_eq << ", smile_deflection=" << camber << ")." << std::endl;
+    };
+    run_lattice("square", -0.25);
+    run_lattice("triangular", 4.0);
+}
+
+void test_cantilever_and_three_point_bending_bcs() {
+    // 1. Cantilever: Left clamped, Right uy = -alpha * Ly with ux free (role 4)
+    {
+        MacroscopicGeometryConfig cfg;
+        cfg.outer_shape = OuterDomainShapeType::Rectangle;
+        BoundaryZoneRule left, right;
+        left.enabled = true;
+        left.region = BoundaryRegionType::LeftEdge;
+        left.kind = BoundaryConditionKind::FixedClamped;
+        left.thickness_a0 = 1.5;
+
+        right.enabled = true;
+        right.region = BoundaryRegionType::RightEdge;
+        right.kind = BoundaryConditionKind::PrescribedDisplacement;
+        right.thickness_a0 = 1.5;
+        right.ux = 0.0;
+        right.uy = -1.0;
+        right.lock_x = false;
+        right.lock_y = true;
+        cfg.boundary_rules = {left, right};
+
+        StudioTestMesh m = build_studio_square_mesh(cfg, 16, 8);
+        int n_right_role4 = 0;
+        for (size_t i = 0; i < m.points_ref.size(); ++i) {
+            if (m.points_ref[i].coord.x() >= m.cfg.carved_x_max - 1.5 * m.a0) {
+                MTM_CHECK(m.bc_role[i] == 4);
+                ++n_right_role4;
+            }
+        }
+        MTM_CHECK(n_right_role4 > 0);
+        m.cfg.applyLoadStep(m.points, m.points_ref, m.bc_role, m.bc_vel, 0.05, 0.05, true, 42, 0.0);
+        for (size_t i = 0; i < m.points.size(); ++i) {
+            if (m.bc_role[i] == 4) {
+                MTM_CHECK_NEAR(m.points[i].coord.y() - m.points_ref[i].coord.y(), -0.05 * m.cfg.Ly, 1e-10);
+            }
+        }
+        std::cout << "[PASS] Cantilever BC roles & prescribed deflection verified (" << n_right_role4 << " role-4 nodes)." << std::endl;
+    }
+
+    // 2. 3-Point Bending: bottom-left pin (role 1), bottom-right rollerX (role 4), top cylinder indenter
+    {
+        MacroscopicGeometryConfig cfg;
+        cfg.outer_shape = OuterDomainShapeType::Rectangle;
+        BoundaryZoneRule pin, roller;
+        pin.enabled = true;
+        pin.region = BoundaryRegionType::CustomBox;
+        pin.kind = BoundaryConditionKind::FixedClamped;
+        pin.box_x_min = 0.02; pin.box_x_max = 0.14;
+        pin.box_y_min = 0.00; pin.box_y_max = 0.18;
+
+        roller.enabled = true;
+        roller.region = BoundaryRegionType::CustomBox;
+        roller.kind = BoundaryConditionKind::RollerX;
+        roller.box_x_min = 0.86; roller.box_x_max = 0.98;
+        roller.box_y_min = 0.00; roller.box_y_max = 0.18;
+
+        cfg.boundary_rules = {pin, roller};
+        cfg.indenter.enabled = true;
+        cfg.indenter.shape = IndenterShapeType::Cylinder;
+        cfg.indenter.contact_mode = IndenterContactMode::RepulsivePenalty;
+        cfg.indenter.cx = 0.5;
+        cfg.indenter.radius_a0 = 3.0;
+        cfg.indenter.max_depth_a0 = 1.0;
+        cfg.indenter.penalty_stiffness = 100.0;
+
+        StudioTestMesh m = build_studio_square_mesh(cfg, 16, 8);
+        m.cfg.setupIndenterBounds(m.a0, &m.points_ref);
+        int n_pin = 0, n_roller = 0;
+        for (int r : m.bc_role) {
+            if (r == 1) ++n_pin;
+            if (r == 4) ++n_roller;
+        }
+        MTM_CHECK(n_pin > 0 && n_roller > 0);
+
+        const double fy = m.cfg.computeIndenterVerticalForce(m.points, 1.0);
+        MTM_CHECK(fy > 0.0);
+
+        std::vector<int> active_role = m.bc_role;
+        std::vector<int> contact_atoms;
+        m.cfg.updateIndenterContactKinematics(m.points, m.points_ref, m.bc_role, active_role, contact_atoms, 1.0);
+        int pin_after = 0, roller_after = 0;
+        for (size_t i = 0; i < m.bc_role.size(); ++i) {
+            if (m.bc_role[i] == 1) { MTM_CHECK(active_role[i] == 1); ++pin_after; }
+            if (m.bc_role[i] == 4) { MTM_CHECK(active_role[i] == 4); ++roller_after; }
+        }
+        MTM_CHECK(pin_after == n_pin && roller_after == n_roller);
+        MTM_CHECK(!contact_atoms.empty());
+        std::cout << "[PASS] 3-point bending pin/roller supports & top punch contact verified (pin="
+                  << n_pin << ", roller=" << n_roller << ", contact=" << contact_atoms.size()
+                  << ", Fy=" << fy << ")." << std::endl;
+    }
+}
+
 } // namespace
 
 void run_geometry_and_bcs_tests() {
@@ -506,4 +760,7 @@ void run_geometry_and_bcs_tests() {
     test_bc_roles_rollers_and_torsion();
     test_remesher_invariants();
     test_new_mechanics_bcs_and_indenter_ramp();
+    test_finite_rotation_pure_bending();
+    test_bending_moment_dead_load_traction();
+    test_cantilever_and_three_point_bending_bcs();
 }

@@ -465,6 +465,8 @@ public struct IndenterStageConfig: Codable, Equatable {
     public var cushionSubsurface: Bool = true
     public var cushionOffsetA0: Double = 0.20
     public var bottomClampThicknessA0: Double = 2.0
+    public var useCustomBoundaryRules: Bool = false
+    public var boundaryRules: [BoundaryZoneRuleModel] = []
 
     public init(
         shape: IndenterShapeModel = .cylinder,
@@ -480,7 +482,9 @@ public struct IndenterStageConfig: Codable, Equatable {
         wedgeHalfAngleDeg: Double = 70.3,
         cushionSubsurface: Bool = true,
         cushionOffsetA0: Double = 0.20,
-        bottomClampThicknessA0: Double = 2.0
+        bottomClampThicknessA0: Double = 2.0,
+        useCustomBoundaryRules: Bool = false,
+        boundaryRules: [BoundaryZoneRuleModel] = []
     ) {
         self.shape = shape
         self.contactMode = contactMode
@@ -496,6 +500,28 @@ public struct IndenterStageConfig: Codable, Equatable {
         self.cushionSubsurface = cushionSubsurface
         self.cushionOffsetA0 = cushionOffsetA0
         self.bottomClampThicknessA0 = bottomClampThicknessA0
+        self.useCustomBoundaryRules = useCustomBoundaryRules
+        self.boundaryRules = boundaryRules
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.shape = try c.decodeIfPresent(IndenterShapeModel.self, forKey: .shape) ?? .cylinder
+        self.contactMode = try c.decodeIfPresent(IndenterContactModeModel.self, forKey: .contactMode) ?? .kinematic
+        self.cx = try c.decodeIfPresent(Double.self, forKey: .cx) ?? 0.50
+        self.radiusA0 = try c.decodeIfPresent(Double.self, forKey: .radiusA0) ?? 15.0
+        self.startDepthA0 = try c.decodeIfPresent(Double.self, forKey: .startDepthA0) ?? 0.0
+        self.endDepthA0 = try c.decodeIfPresent(Double.self, forKey: .endDepthA0) ?? 4.0
+        self.lateralStrokeA0 = try c.decodeIfPresent(Double.self, forKey: .lateralStrokeA0) ?? 0.0
+        self.steps = try c.decodeIfPresent(Int.self, forKey: .steps) ?? 20
+        self.enableRemeshing = try c.decodeIfPresent(Bool.self, forKey: .enableRemeshing) ?? true
+        self.penaltyStiffness = try c.decodeIfPresent(Double.self, forKey: .penaltyStiffness) ?? 100.0
+        self.wedgeHalfAngleDeg = try c.decodeIfPresent(Double.self, forKey: .wedgeHalfAngleDeg) ?? 70.3
+        self.cushionSubsurface = try c.decodeIfPresent(Bool.self, forKey: .cushionSubsurface) ?? true
+        self.cushionOffsetA0 = try c.decodeIfPresent(Double.self, forKey: .cushionOffsetA0) ?? 0.20
+        self.bottomClampThicknessA0 = try c.decodeIfPresent(Double.self, forKey: .bottomClampThicknessA0) ?? 2.0
+        self.useCustomBoundaryRules = try c.decodeIfPresent(Bool.self, forKey: .useCustomBoundaryRules) ?? false
+        self.boundaryRules = try c.decodeIfPresent([BoundaryZoneRuleModel].self, forKey: .boundaryRules) ?? []
     }
 }
 

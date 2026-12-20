@@ -632,7 +632,8 @@ public struct StageInspectorView: View {
                     Text("Simple Shear X").tag("simple_shear_x")
                     Text("Uniaxial Y").tag("uniaxial_y")
                     Text("Uniaxial X").tag("uniaxial_x")
-                    Text("Pure Bending").tag("bending")
+                    Text("Pure Bending (Finite Arc)").tag("bending_finite")
+                    Text("Pure Bending (Small-Strain)").tag("bending")
                     Text("LEFM Crack K-Field (Mode I)").tag("k_field_mode1")
                     Text("LEFM Crack K-Field (Mode II)").tag("k_field_mode2")
                     Text("Combined Shear + Normal").tag("combined_shear_normal")
@@ -828,6 +829,26 @@ public struct StageInspectorView: View {
             Toggle("Subsurface Cushion", isOn: b.cushionSubsurface)
                 .controlSize(.small)
                 .help("Add a softer/protected subsurface damping layer to suppress spurious boundary reflections near the bottom clamp.")
+            Divider()
+            Toggle("Custom Supports (e.g. 3-Point Bending)", isOn: b.useCustomBoundaryRules)
+                .controlSize(.small)
+                .help("Override the default clamped substrate base with custom pin/roller supports (such as 3-point beam bending).")
+            if cfg.useCustomBoundaryRules {
+                Button("3-Point Bending Supports") {
+                    var updated = cfg
+                    updated.boundaryRules = [
+                        BoundaryZoneRuleModel(region: .customBox, kind: .fixed, thickness_a0: 1.5,
+                                              box_x_min: 0.04, box_y_min: 0.0, box_x_max: 0.12, box_y_max: 0.10),
+                        BoundaryZoneRuleModel(region: .customBox, kind: .rollerX, thickness_a0: 1.5,
+                                              box_x_min: 0.88, box_y_min: 0.0, box_x_max: 0.96, box_y_max: 0.10)
+                    ]
+                    onUpdate(updated)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .help("Populate a bottom-left pin (fixed) and bottom-right roller (uy = 0, ux free) under the beam for 3-point bending with the top punch.")
+                boundaryRulesEditor(rules: b.boundaryRules)
+            }
         }
         .proCard()
     }
@@ -1061,9 +1082,28 @@ public struct StageInspectorView: View {
                             BoundaryZoneRuleModel(region: .top, kind: .affine, thickness_a0: 2.0, affine_mode: "uniaxial_y")
                         ]
                     }
-                    bcTemplateButton("Pure Bending", help: "Outer perimeter driven by Euler–Bernoulli pure bending field (normal_ratio = 0.3).") {
+                    bcTemplateButton("Pure Bending (Arc)", help: "Left & Right ends driven on exact finite-rotation circular arc (bending_finite), top & bottom free.") {
                         rules.wrappedValue = [
-                            BoundaryZoneRuleModel(region: .outerPerimeter, kind: .affine, thickness_a0: 2.0, affine_mode: "bending", normal_ratio: 0.3)
+                            BoundaryZoneRuleModel(region: .left, kind: .affine, thickness_a0: 2.0, affine_mode: "bending_finite"),
+                            BoundaryZoneRuleModel(region: .right, kind: .affine, thickness_a0: 2.0, affine_mode: "bending_finite")
+                        ]
+                    }
+                    bcTemplateButton("Pure Bending (Small)", help: "Left & Right ends driven by small-strain Euler–Bernoulli field (bending, ν = 0.3), top & bottom free.") {
+                        rules.wrappedValue = [
+                            BoundaryZoneRuleModel(region: .left, kind: .affine, thickness_a0: 2.0, affine_mode: "bending", normal_ratio: 0.3),
+                            BoundaryZoneRuleModel(region: .right, kind: .affine, thickness_a0: 2.0, affine_mode: "bending", normal_ratio: 0.3)
+                        ]
+                    }
+                    bcTemplateButton("Cantilever", help: "Left end clamped (u = 0), Right end deflected downward (uy = −α·Ly, ux free).") {
+                        rules.wrappedValue = [
+                            BoundaryZoneRuleModel(region: .left, kind: .fixed, thickness_a0: 2.0),
+                            BoundaryZoneRuleModel(region: .right, kind: .prescribed, thickness_a0: 2.0, ux: 0.0, uy: -1.0, lock_x: false, lock_y: true)
+                        ]
+                    }
+                    bcTemplateButton("Moment Load", help: "Self-equilibrated linear bending-moment dead load on Left & Right ends (top & bottom free).") {
+                        rules.wrappedValue = [
+                            BoundaryZoneRuleModel(region: .left, kind: .traction, thickness_a0: 2.0, traction_mode: "bending_moment", tx: 0.0, ty: 0.0),
+                            BoundaryZoneRuleModel(region: .right, kind: .traction, thickness_a0: 2.0, traction_mode: "bending_moment", tx: 0.0, ty: 0.0)
                         ]
                     }
                     bcTemplateButton("LEFM Mode I", help: "Outer perimeter driven by asymptotic Mode I crack-tip K-field (normal_ratio = ν = 0.3).") {
@@ -1160,6 +1200,7 @@ public struct StageInspectorView: View {
                                     Text("Pressure Pull (+α·n)").tag("radial_outward")
                                     Text("Pressure Push (−α·n)").tag("radial_inward")
                                     Text("Rim Shear (α·θ̂)").tag("circumferential_shear")
+                                    Text("Bending Moment M(α)").tag("bending_moment")
                                 }
                                 .controlSize(.mini)
                                 .help("Direction law for dead-load force control (α is nominal stress; atoms stay free).")
@@ -1190,7 +1231,8 @@ public struct StageInspectorView: View {
                                     Text("Circumferential Shear").tag("circumferential_shear")
                                     Text("Biaxial").tag("biaxial")
                                     Text("Torsion").tag("torsion")
-                                    Text("Pure Bending").tag("bending")
+                                    Text("Pure Bending (Finite Arc)").tag("bending_finite")
+                                    Text("Pure Bending (Small-Strain)").tag("bending")
                                     Text("LEFM Mode I").tag("k_field_mode1")
                                     Text("LEFM Mode II").tag("k_field_mode2")
                                     Text("Combined Shear+Normal").tag("combined_shear_normal")

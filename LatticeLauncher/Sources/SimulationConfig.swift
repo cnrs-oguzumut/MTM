@@ -1108,6 +1108,7 @@ public extension SimulationConfig {
             switch t.kind == .forceGrip ? "cartesian" : t.traction_mode {
             case "radial_outward", "radial_inward": return "Mean Radial Stress ½(σ_xx+σ_yy) (dead load)"
             case "circumferential_shear": return "Shear Stress σ_xy (dead load)"
+            case "bending_moment": return "Bending Moment M(α) (dead load)"
             default:
                 let horizontalFace = t.region == .top || t.region == .bottom
                 let verticalFace = t.region == .left || t.region == .right

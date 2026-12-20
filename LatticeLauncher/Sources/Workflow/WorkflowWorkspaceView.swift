@@ -511,6 +511,9 @@ public struct WorkflowWorkspaceView: View {
                 g.indenter.max_depth_a0 = ind.endDepthA0
                 g.indenter.start_depth_a0 = ind.startDepthA0
                 g.indenter.lateral_stroke_a0 = ind.lateralStrokeA0
+                if ind.useCustomBoundaryRules && !ind.boundaryRules.isEmpty {
+                    g.boundary_rules = ind.boundaryRules
+                }
             case .geometrySurgery(let surg):
                 g.enabled = true
                 g.outer_shape = surg.outerShape
@@ -520,7 +523,24 @@ public struct WorkflowWorkspaceView: View {
                 g.enabled = true
                 if !st.boundaryRules.isEmpty {
                     g.boundary_rules = st.boundaryRules
-                } else if st.affineMode == "bending" || st.affineMode.hasPrefix("k_field") {
+                } else if st.affineMode == "bending" || st.affineMode == "bending_finite" {
+                    g.boundary_rules = [
+                        BoundaryZoneRuleModel(
+                            region: .left,
+                            kind: .affine,
+                            thickness_a0: 2.0,
+                            affine_mode: st.affineMode,
+                            normal_ratio: st.normalRatio
+                        ),
+                        BoundaryZoneRuleModel(
+                            region: .right,
+                            kind: .affine,
+                            thickness_a0: 2.0,
+                            affine_mode: st.affineMode,
+                            normal_ratio: st.normalRatio
+                        )
+                    ]
+                } else if st.affineMode.hasPrefix("k_field") {
                     g.boundary_rules = [
                         BoundaryZoneRuleModel(
                             region: .outerPerimeter,

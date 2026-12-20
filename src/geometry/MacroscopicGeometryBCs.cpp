@@ -37,6 +37,7 @@ void MacroscopicGeometryConfig::buildBoundaryDOFs(
     node_bc_velocity.assign(n_pts, Eigen::Vector2d::Zero());
     cached_node_rotation_driven.assign(n_pts, 0);
     cached_node_rotation_pivot.assign(n_pts, Eigen::Vector2d::Zero());
+    cached_node_bending_finite.assign(n_pts, 0);
     cached_traction_rule_index.clear();
     cached_traction_membership.clear();
     cached_node_ext_force_unit.assign(n_pts, Eigen::Vector2d::Zero());
@@ -93,6 +94,7 @@ void MacroscopicGeometryConfig::buildBoundaryDOFs(
         bool driven_x = false;
         bool driven_y = false;
         bool rotation_driven = false;
+        bool bending_finite = false;
         Eigen::Vector2d rotation_pivot = Eigen::Vector2d::Zero();
         Eigen::Vector2d vel = Eigen::Vector2d::Zero();
         int grip_of_node = -1;
@@ -163,10 +165,13 @@ void MacroscopicGeometryConfig::buildBoundaryDOFs(
 
             if (!matches) continue;
 
-            // Any later constraining rule replaces an earlier torsion trajectory on this node.
+            // Any later constraining rule replaces an earlier torsion or finite-bending trajectory on this node.
             // Tractions are loads, not kinematic constraints, so they leave it untouched.
             if (rule.kind != BoundaryConditionKind::FreeSurface &&
-                rule.kind != BoundaryConditionKind::PrescribedTraction) rotation_driven = false;
+                rule.kind != BoundaryConditionKind::PrescribedTraction) {
+                rotation_driven = false;
+                bending_finite = false;
+            }
             // Likewise a later kinematic rule takes the node out of a force grip
             if (rule.kind != BoundaryConditionKind::FreeSurface &&
                 rule.kind != BoundaryConditionKind::PrescribedTraction &&
@@ -265,6 +270,12 @@ void MacroscopicGeometryConfig::buildBoundaryDOFs(
                     const double ry = y - center.y();
                     vel = Eigen::Vector2d(-kappa_1 * rx * ry,
                                           0.5 * kappa_1 * (rx * rx + nu_eff * ry * ry));
+                } else if (rule.affine_mode == "bending_finite") {
+                    const double kappa_1 = 2.0 / std::max(Ly, 1.0);
+                    const double rx = x - center.x();
+                    const double ry = y - center.y();
+                    vel = Eigen::Vector2d(-kappa_1 * rx * ry, 0.5 * kappa_1 * rx * rx);
+                    bending_finite = true;
                 } else if (rule.affine_mode == "k_field_mode1" || rule.affine_mode == "k_field_mode2") {
                     // Asymptotic 2D Williams K-field centered at first active PreCrack or EdgeNotch tip
                     Eigen::Vector2d tip = center;
@@ -320,6 +331,9 @@ void MacroscopicGeometryConfig::buildBoundaryDOFs(
         if (rotation_driven) {
             cached_node_rotation_driven[i] = 1;
             cached_node_rotation_pivot[i] = rotation_pivot;
+        }
+        if (bending_finite) {
+            cached_node_bending_finite[i] = 1;
         }
         if (locked_x && locked_y) {
             node_bc_role[i] = (driven_x || driven_y) ? 2 : 1;
@@ -454,6 +468,78 @@ bool MacroscopicGeometryConfig::finalizeBoundaryTractions(
     cached_reference_solid_area = solid_area;
 
     const Eigen::Vector2d center(x_min + 0.5 * Lx, y_min + 0.5 * Ly);
+    const size_t n_trac = cached_traction_rule_index.size();
+    std::vector<double> bm_y_mean(n_trac, center.y());
+    std::vector<double> bm_tx_bias(n_trac, 0.0);
+    auto edgeFaceDir = [](BoundaryRegionType region) -> Eigen::Vector2d {
+        switch (region) {
+        case BoundaryRegionType::TopEdge: return Eigen::Vector2d(0.0, 1.0);
+        case BoundaryRegionType::BottomEdge: return Eigen::Vector2d(0.0, -1.0);
+        case BoundaryRegionType::LeftEdge: return Eigen::Vector2d(-1.0, 0.0);
+        case BoundaryRegionType::RightEdge: return Eigen::Vector2d(1.0, 0.0);
+        default: return Eigen::Vector2d::Zero();
+        }
+    };
+    bool any_bending_moment = false;
+    for (size_t m = 0; m < n_trac; ++m) {
+        if (boundary_rules[cached_traction_rule_index[m]].traction_mode == "bending_moment") {
+            any_bending_moment = true;
+            break;
+        }
+    }
+    if (any_bending_moment) {
+        const double half_h = std::max(0.5 * Ly, 1e-12);
+        std::vector<double> sum_len(n_trac, 0.0);
+        std::vector<double> sum_y_len(n_trac, 0.0);
+        for (const auto& [key, info] : edges) {
+            if (info.count != 1) continue;
+            const Eigen::Vector2d pa = reference_points[info.a].coord;
+            const Eigen::Vector2d pb = reference_points[info.b].coord;
+            const Eigen::Vector2d mid = 0.5 * (pa + pb);
+            const double len = (pb - pa).norm();
+            if (len < 1e-12) continue;
+            Eigen::Vector2d n_hat((pb - pa).y() / len, -(pb - pa).x() / len);
+            if (n_hat.dot(reference_points[info.third].coord - mid) > 0.0) n_hat = -n_hat;
+            for (size_t m = 0; m < n_trac; ++m) {
+                const BoundaryZoneRule& rule = boundary_rules[cached_traction_rule_index[m]];
+                if (rule.traction_mode != "bending_moment") continue;
+                const auto& mem = cached_traction_membership[m];
+                if (!mem[info.a] || !mem[info.b]) continue;
+                const Eigen::Vector2d face_dir = edgeFaceDir(rule.region);
+                if (face_dir.squaredNorm() > 0.0 && n_hat.dot(face_dir) < 0.5) continue;
+                sum_len[m] += len;
+                sum_y_len[m] += len * mid.y();
+            }
+        }
+        for (size_t m = 0; m < n_trac; ++m) {
+            if (sum_len[m] > 1e-12) bm_y_mean[m] = sum_y_len[m] / sum_len[m];
+        }
+        std::vector<double> sum_raw_x_len(n_trac, 0.0);
+        for (const auto& [key, info] : edges) {
+            if (info.count != 1) continue;
+            const Eigen::Vector2d pa = reference_points[info.a].coord;
+            const Eigen::Vector2d pb = reference_points[info.b].coord;
+            const Eigen::Vector2d mid = 0.5 * (pa + pb);
+            const double len = (pb - pa).norm();
+            if (len < 1e-12) continue;
+            Eigen::Vector2d n_hat((pb - pa).y() / len, -(pb - pa).x() / len);
+            if (n_hat.dot(reference_points[info.third].coord - mid) > 0.0) n_hat = -n_hat;
+            for (size_t m = 0; m < n_trac; ++m) {
+                const BoundaryZoneRule& rule = boundary_rules[cached_traction_rule_index[m]];
+                if (rule.traction_mode != "bending_moment") continue;
+                const auto& mem = cached_traction_membership[m];
+                if (!mem[info.a] || !mem[info.b]) continue;
+                const Eigen::Vector2d face_dir = edgeFaceDir(rule.region);
+                if (face_dir.squaredNorm() > 0.0 && n_hat.dot(face_dir) < 0.5) continue;
+                const double tx_raw = -((mid.y() - bm_y_mean[m]) / half_h) * n_hat.x();
+                sum_raw_x_len[m] += len * tx_raw;
+            }
+        }
+        for (size_t m = 0; m < n_trac; ++m) {
+            if (sum_len[m] > 1e-12) bm_tx_bias[m] = sum_raw_x_len[m] / sum_len[m];
+        }
+    }
+
     int loaded_edges = 0;
     for (const auto& [key, info] : edges) {
         if (info.count != 1) continue;
@@ -465,20 +551,13 @@ bool MacroscopicGeometryConfig::finalizeBoundaryTractions(
         Eigen::Vector2d n_hat((pb - pa).y() / len, -(pb - pa).x() / len);
         if (n_hat.dot(reference_points[info.third].coord - mid) > 0.0) n_hat = -n_hat; // outward of the solid
 
-        for (size_t m = 0; m < cached_traction_rule_index.size(); ++m) {
+        for (size_t m = 0; m < n_trac; ++m) {
             const auto& mem = cached_traction_membership[m];
             if (!mem[info.a] || !mem[info.b]) continue;
             const BoundaryZoneRule& rule = boundary_rules[cached_traction_rule_index[m]];
             // Edge rules load only the faces that look that way: a thick strip also captures the
             // short side edges next to the corners, which must stay traction-free.
-            Eigen::Vector2d face_dir = Eigen::Vector2d::Zero();
-            switch (rule.region) {
-            case BoundaryRegionType::TopEdge: face_dir = Eigen::Vector2d(0.0, 1.0); break;
-            case BoundaryRegionType::BottomEdge: face_dir = Eigen::Vector2d(0.0, -1.0); break;
-            case BoundaryRegionType::LeftEdge: face_dir = Eigen::Vector2d(-1.0, 0.0); break;
-            case BoundaryRegionType::RightEdge: face_dir = Eigen::Vector2d(1.0, 0.0); break;
-            default: break;
-            }
+            const Eigen::Vector2d face_dir = edgeFaceDir(rule.region);
             if (face_dir.squaredNorm() > 0.0 && n_hat.dot(face_dir) < 0.5) continue;
             const bool on_hole = (rule.region == BoundaryRegionType::HoleSurfaces);
             Eigen::Vector2d t0 = Eigen::Vector2d::Zero();
@@ -491,6 +570,10 @@ bool MacroscopicGeometryConfig::finalizeBoundaryTractions(
                 const Eigen::Vector2d pivot = on_hole ? cutoutPivot(findCutoutNear(mid.x(), mid.y(), strip)) : center;
                 const Eigen::Vector2d r = mid - pivot;
                 if (r.norm() > 1e-12) t0 = Eigen::Vector2d(-r.y(), r.x()) / r.norm();
+            } else if (rule.traction_mode == "bending_moment") {
+                const double half_h = std::max(0.5 * Ly, 1e-12);
+                const double tx_raw = -((mid.y() - bm_y_mean[m]) / half_h) * n_hat.x();
+                t0 = Eigen::Vector2d(tx_raw - bm_tx_bias[m], 0.0);
             } else {
                 t0 = Eigen::Vector2d(rule.tx, rule.ty);
             }
@@ -1189,7 +1272,8 @@ Eigen::Matrix2d MacroscopicGeometryConfig::computeMacroscopicF(double alpha) con
             } else if (rule.affine_mode == "combined_shear_normal") {
                 F(0, 1) = alpha;
                 F(1, 1) = 1.0 + rule.normal_ratio * alpha;
-            } else if (rule.affine_mode == "bending" || rule.affine_mode == "k_field_mode1" || rule.affine_mode == "k_field_mode2") {
+            } else if (rule.affine_mode == "bending" || rule.affine_mode == "bending_finite" ||
+                       rule.affine_mode == "k_field_mode1" || rule.affine_mode == "k_field_mode2") {
                 // Non-affine boundary field: keep macroscopic warm-start identity
                 F = Eigen::Matrix2d::Identity();
             } else if (rule.affine_mode == "simple_shear_y") {
@@ -1268,6 +1352,25 @@ void MacroscopicGeometryConfig::applyLoadStep(
     std::mt19937 gen(seed);
     const double a0_scale = (a0 > 1e-8) ? a0 : 1.0;
     std::normal_distribution<double> noise_dist(0.0, std::max(0.0, noise_level) * a0_scale);
+    const Eigen::Vector2d beam_center(x_min + 0.5 * Lx, y_min + 0.5 * Ly);
+    const double kappa_1_bend = 2.0 / std::max(Ly, 1.0);
+    auto evalBendingArc = [&](const Eigen::Vector2d& p_ref, double a) -> Eigen::Vector2d {
+        const double kappa = a * kappa_1_bend;
+        const double rx = p_ref.x() - beam_center.x();
+        const double ry = p_ref.y() - beam_center.y();
+        const double theta = kappa * rx;
+        const double s1 = (std::abs(theta) > 1e-7) ? (std::sin(theta) / theta) : (1.0 - (theta * theta) / 6.0);
+        const double s2 = (std::abs(theta) > 1e-7) ? ((1.0 - std::cos(theta)) / theta)
+                                                   : (0.5 * theta - (theta * theta * theta) / 24.0);
+        return Eigen::Vector2d(
+            beam_center.x() + rx * s1 - ry * std::sin(theta),
+            beam_center.y() + rx * s2 + ry * std::cos(theta)
+        );
+    };
+    const bool has_bending_finite = std::any_of(
+        cached_node_bending_finite.begin(), cached_node_bending_finite.end(),
+        [](char f) { return f != 0; }
+    );
 
     for (size_t j = 0; j < n_pts; ++j) {
         Eigen::Vector2d noise_vec = (is_first_step && noise_level > 0.0)
@@ -1300,6 +1403,8 @@ void MacroscopicGeometryConfig::applyLoadStep(
                 const double c = std::cos(alpha), s = std::sin(alpha);
                 const Eigen::Vector2d d = points_ref[j].coord - pc;
                 current_points[j].coord = pc + Eigen::Vector2d(c * d.x() - s * d.y(), s * d.x() + c * d.y());
+            } else if (j < cached_node_bending_finite.size() && cached_node_bending_finite[j]) {
+                current_points[j].coord = evalBendingArc(points_ref[j].coord, alpha);
             } else {
                 current_points[j].coord = points_ref[j].coord + alpha * node_bc_velocity[j];
             }
@@ -1323,12 +1428,21 @@ void MacroscopicGeometryConfig::applyLoadStep(
             }
         } else {
             // Free node (interior or traction-free hole/outer surface):
-            // Warm-start predictor using smooth macroscopic affine map at is_first_step, or increment thereafter
-            Eigen::Vector2d rel = base_coord - origin;
-            if (is_first_step) {
-                current_points[j].coord = origin + F_macro_alpha * rel + noise_vec;
+            // Warm-start predictor using smooth circular arc for finite bending, or macroscopic affine map otherwise
+            if (has_bending_finite) {
+                if (is_first_step) {
+                    current_points[j].coord = evalBendingArc(base_coord, alpha) + noise_vec;
+                } else {
+                    current_points[j].coord += evalBendingArc(points_ref[j].coord, alpha)
+                                             - evalBendingArc(points_ref[j].coord, alpha - dalpha);
+                }
             } else {
-                current_points[j].coord += dF_macro * rel;
+                Eigen::Vector2d rel = base_coord - origin;
+                if (is_first_step) {
+                    current_points[j].coord = origin + F_macro_alpha * rel + noise_vec;
+                } else {
+                    current_points[j].coord += dF_macro * rel;
+                }
             }
         }
     }
@@ -1405,6 +1519,11 @@ double MacroscopicGeometryConfig::extractPrimaryStress(
     if (primary_stress_component == "torque") {
         return torque_available ? computeRimTorque(userData, *current_points) : stress_tensor(0, 1);
     }
+    if (primary_stress_component == "bending_moment") {
+        return (userData != nullptr && current_points != nullptr)
+            ? computeBendingMoment(userData, *current_points)
+            : stress_tensor(0, 0);
+    }
     if (primary_stress_component == "sigma_yy") return stress_tensor(1, 1);
     if (primary_stress_component == "sigma_xx") return stress_tensor(0, 0);
     if (primary_stress_component == "sigma_xy") return stress_tensor(0, 1);
@@ -1427,6 +1546,11 @@ double MacroscopicGeometryConfig::extractPrimaryStress(
             return stress_tensor(0, 1);
         }
         if (rule.kind == BoundaryConditionKind::PrescribedTraction) {
+            if (rule.traction_mode == "bending_moment") {
+                return (userData != nullptr && current_points != nullptr)
+                    ? computeBendingMoment(userData, *current_points)
+                    : stress_tensor(0, 0);
+            }
             if (rule.traction_mode == "radial_outward" || rule.traction_mode == "radial_inward") {
                 return 0.5 * (stress_tensor(0, 0) + stress_tensor(1, 1));
             }
@@ -1460,7 +1584,7 @@ double MacroscopicGeometryConfig::extractPrimaryStress(
             if (rule.affine_mode == "pure_shear") {
                 return 0.5 * (stress_tensor(0, 0) - stress_tensor(1, 1));
             }
-            if (rule.affine_mode == "bending") {
+            if (rule.affine_mode == "bending" || rule.affine_mode == "bending_finite") {
                 return (userData != nullptr && current_points != nullptr)
                     ? computeBendingMoment(userData, *current_points)
                     : stress_tensor(0, 0);

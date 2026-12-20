@@ -9,7 +9,11 @@ public enum SchemeTemplates {
             nanoindentationLoadUnload(),
             volterraPeierlsCycle(),
             crackTipKField(),
-            prestrainedNotchTension()
+            prestrainedNotchTension(),
+            pureBendingFiniteArc(),
+            microCantileverBending(),
+            threePointBending(),
+            momentControlledPureBending()
         ]
     }
 
@@ -216,6 +220,137 @@ public enum SchemeTemplates {
                             BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: 2.0),
                             BoundaryZoneRuleModel(region: .top, kind: .affine, thickness_a0: 2.0, affine_mode: "uniaxial_y")
                         ]
+                    ))
+                )
+            ]
+        )
+    }
+
+    public static func pureBendingFiniteArc() -> WorkflowScheme {
+        var spec = SpecimenDefinition()
+        spec.nx = 60; spec.ny = 24
+        spec.latticeSymmetry = .square
+        spec.potentialMode = .zanzotto
+        spec.beta = -0.25; spec.bulkK = 5.0
+        spec.boundaryRegime = .finite
+        spec.geometry.enabled = true
+        spec.geometry.outer_shape = .rectangle
+        spec.geometry.primary_stress_component = "bending_moment"
+        let rules = [
+            BoundaryZoneRuleModel(region: .left, kind: .affine, thickness_a0: 2.0, affine_mode: "bending_finite"),
+            BoundaryZoneRuleModel(region: .right, kind: .affine, thickness_a0: 2.0, affine_mode: "bending_finite")
+        ]
+        spec.geometry.boundary_rules = rules
+
+        return WorkflowScheme(
+            name: "Pure Bending (Finite-Rotation Arc)",
+            notes: "60×24 finite beam with rigidly rotating left/right end planes and traction-free top/bottom surfaces for GND plasticity without membrane tension.",
+            specimen: spec,
+            stages: [
+                WorkflowStage(
+                    name: "Finite-Arc Bending (0 → 0.18)",
+                    kind: .strainLoad(StrainLoadStageConfig(
+                        alphaStart: 0.0, alphaEnd: 0.18, stepSize: 0.005, enableRemeshing: true, noiseLevel: 0.0,
+                        useCustomBCs: true, affineMode: "bending_finite", primaryStressComponent: "bending_moment",
+                        boundaryRules: rules
+                    ))
+                )
+            ]
+        )
+    }
+
+    public static func microCantileverBending() -> WorkflowScheme {
+        var spec = SpecimenDefinition()
+        spec.nx = 60; spec.ny = 24
+        spec.latticeSymmetry = .square
+        spec.potentialMode = .zanzotto
+        spec.beta = -0.25; spec.bulkK = 5.0
+        spec.boundaryRegime = .finite
+        spec.geometry.enabled = true
+        spec.geometry.outer_shape = .rectangle
+        let rules = [
+            BoundaryZoneRuleModel(region: .left, kind: .fixed, thickness_a0: 2.0),
+            BoundaryZoneRuleModel(region: .right, kind: .prescribed, thickness_a0: 2.0, ux: 0.0, uy: -1.0, lock_x: false, lock_y: true)
+        ]
+        spec.geometry.boundary_rules = rules
+
+        return WorkflowScheme(
+            name: "Micro-Cantilever Bending",
+            notes: "60×24 finite cantilever clamped on the left and deflected downward on the right (ux free) with traction-free top and bottom faces.",
+            specimen: spec,
+            stages: [
+                WorkflowStage(
+                    name: "Cantilever Deflection (0 → 0.20)",
+                    kind: .strainLoad(StrainLoadStageConfig(
+                        alphaStart: 0.0, alphaEnd: 0.20, stepSize: 0.005, enableRemeshing: true, noiseLevel: 0.0,
+                        useCustomBCs: true, affineMode: "simple_shear_x", primaryStressComponent: "sigma_xx",
+                        boundaryRules: rules
+                    ))
+                )
+            ]
+        )
+    }
+
+    public static func threePointBending() -> WorkflowScheme {
+        var spec = SpecimenDefinition()
+        spec.nx = 60; spec.ny = 24
+        spec.latticeSymmetry = .square
+        spec.potentialMode = .zanzotto
+        spec.beta = -0.25; spec.bulkK = 5.0
+        spec.boundaryRegime = .finite
+        spec.geometry.enabled = true
+        spec.geometry.outer_shape = .rectangle
+        let supports = [
+            BoundaryZoneRuleModel(region: .customBox, kind: .fixed, thickness_a0: 1.5,
+                                  box_x_min: 0.04, box_y_min: 0.0, box_x_max: 0.12, box_y_max: 0.10),
+            BoundaryZoneRuleModel(region: .customBox, kind: .rollerX, thickness_a0: 1.5,
+                                  box_x_min: 0.88, box_y_min: 0.0, box_x_max: 0.96, box_y_max: 0.10)
+        ]
+        spec.geometry.boundary_rules = supports
+
+        return WorkflowScheme(
+            name: "3-Point Bending (Pin + Roller + Punch)",
+            notes: "60×24 simply supported beam on a bottom-left fixed pin and bottom-right rollerX, loaded at midspan by a cylindrical punch.",
+            specimen: spec,
+            stages: [
+                WorkflowStage(
+                    name: "Midspan Punch (0 → 4 a₀)",
+                    kind: .nanoindentation(IndenterStageConfig(
+                        shape: .cylinder, contactMode: .kinematic, cx: 0.50, radiusA0: 6.0,
+                        startDepthA0: 0.0, endDepthA0: 4.0, lateralStrokeA0: 0.0, steps: 25,
+                        enableRemeshing: true, useCustomBoundaryRules: true, boundaryRules: supports
+                    ))
+                )
+            ]
+        )
+    }
+
+    public static func momentControlledPureBending() -> WorkflowScheme {
+        var spec = SpecimenDefinition()
+        spec.nx = 60; spec.ny = 24
+        spec.latticeSymmetry = .square
+        spec.potentialMode = .zanzotto
+        spec.beta = -0.25; spec.bulkK = 5.0
+        spec.boundaryRegime = .finite
+        spec.geometry.enabled = true
+        spec.geometry.outer_shape = .rectangle
+        spec.geometry.primary_stress_component = "bending_moment"
+        let rules = [
+            BoundaryZoneRuleModel(region: .left, kind: .traction, thickness_a0: 2.0, traction_mode: "bending_moment", tx: 0.0, ty: 0.0),
+            BoundaryZoneRuleModel(region: .right, kind: .traction, thickness_a0: 2.0, traction_mode: "bending_moment", tx: 0.0, ty: 0.0)
+        ]
+        spec.geometry.boundary_rules = rules
+
+        return WorkflowScheme(
+            name: "Moment-Controlled Pure Bending",
+            notes: "60×24 finite beam with self-equilibrated linear bending-moment dead loads on left and right ends (free top, bottom, and end atoms; automatic 3-DOF anchor).",
+            specimen: spec,
+            stages: [
+                WorkflowStage(
+                    name: "Moment Ramp (0 → 0.12)",
+                    kind: .stressLoad(StressLoadStageConfig(
+                        stressStart: 0.0, stressEnd: 0.12, stressStep: 0.005, enableRemeshing: true,
+                        noiseLevel: 0.0, useSpecimenTractions: true, boundaryRules: rules
                     ))
                 )
             ]

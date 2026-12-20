@@ -172,7 +172,24 @@ public enum SchemeCompiler {
                     if cfg.useCustomBCs && !cfg.boundaryRules.isEmpty {
                         g.boundary_rules = cfg.boundaryRules
                     } else if cfg.useCustomBCs {
-                        if cfg.affineMode == "bending" || cfg.affineMode.hasPrefix("k_field") {
+                        if cfg.affineMode == "bending" || cfg.affineMode == "bending_finite" {
+                            g.boundary_rules = [
+                                BoundaryZoneRuleModel(
+                                    region: .left,
+                                    kind: .affine,
+                                    thickness_a0: 2.0,
+                                    affine_mode: cfg.affineMode,
+                                    normal_ratio: cfg.normalRatio
+                                ),
+                                BoundaryZoneRuleModel(
+                                    region: .right,
+                                    kind: .affine,
+                                    thickness_a0: 2.0,
+                                    affine_mode: cfg.affineMode,
+                                    normal_ratio: cfg.normalRatio
+                                )
+                            ]
+                        } else if cfg.affineMode.hasPrefix("k_field") {
                             g.boundary_rules = [
                                 BoundaryZoneRuleModel(
                                     region: .outerPerimeter,
@@ -266,10 +283,14 @@ public enum SchemeCompiler {
                 g.microstructure.relax_only = false
                 g.microstructure.pre_relax_gb = false
                 g.primary_stress_component = "indentation_load"
-                g.boundary_rules = [
-                    BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: cfg.bottomClampThicknessA0),
-                    BoundaryZoneRuleModel(region: .top, kind: .free, thickness_a0: 1.5)
-                ]
+                if cfg.useCustomBoundaryRules && !cfg.boundaryRules.isEmpty {
+                    g.boundary_rules = cfg.boundaryRules
+                } else {
+                    g.boundary_rules = [
+                        BoundaryZoneRuleModel(region: .bottom, kind: .fixed, thickness_a0: cfg.bottomClampThicknessA0),
+                        BoundaryZoneRuleModel(region: .top, kind: .free, thickness_a0: 1.5)
+                    ]
+                }
                 g.indenter = IndenterConfigModel(
                     enabled: true,
                     shape: cfg.shape,

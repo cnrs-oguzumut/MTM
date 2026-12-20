@@ -913,20 +913,32 @@ extension GeometryBuilderView {
                     let end = inward ? p : CGPoint(x: p.x + d.x * len, y: p.y + d.y * len)
                     drawVectorArrow(ctx: &ctx, start: start, end: end, color: drivenColor, lineWidth: 1.9, headLength: 5.5)
                 }
-                let outerPath = buildOuterDomainPath(originX: originX, originY: originY, boxW: boxW, boxH: boxH)
-                ctx.stroke(outerPath, with: .color(drivenColor.opacity(0.75)), style: StrokeStyle(lineWidth: 1.8, dash: [6, 4]))
+                if rule.region == .outerPerimeter {
+                    let outerPath = buildOuterDomainPath(originX: originX, originY: originY, boxW: boxW, boxH: boxH)
+                    ctx.stroke(outerPath, with: .color(drivenColor.opacity(0.75)), style: StrokeStyle(lineWidth: 1.8, dash: [6, 4]))
+                }
                 let title: String
                 switch mode {
                 case "biaxial", "radial_outward": title = "Outer Rim Driven: Radial Outward Pull  u = +α·(X − X_c)"
                 case "radial_inward", "biaxial_compression": title = "Outer Rim Driven: Radial Inward Push  u = −α·(X − X_c)"
                 case "pure_shear": title = "Outer Rim Driven: Pure Shear  ux = +α·Δx, uy = −α·Δy"
                 case "circumferential_shear", "torsion": title = "Outer Rim Driven: Circumferential Torsion  u_θ = +α·r"
+                case "bending_finite": title = "\(rName): Pure Bending (Finite Arc)"
+                case "bending": title = "\(rName): Pure Bending (Small-Strain)"
+                case "k_field_mode1": title = "\(rName): LEFM Mode I K-Field"
+                case "k_field_mode2": title = "\(rName): LEFM Mode II K-Field"
+                case "combined_shear_normal": title = "\(rName): Combined Shear + Normal"
                 case "uniaxial_y": title = "Outer Rim Driven: Uniaxial Y  uy = α·(y − y_min)"
                 case "uniaxial_x": title = "Outer Rim Driven: Uniaxial X  ux = α·(x − x_min)"
                 case "simple_shear_y": title = "Outer Rim Driven: Simple Shear Y  uy = α·(x − x_min)"
                 default: title = "Outer Rim Driven: Simple Shear X  ux = α·(y − y_min)"
                 }
-                drawLabel(title, at: CGPoint(x: originX + boxW * 0.5, y: originY + boxH + 24), color: drivenColor)
+                if rule.region == .outerPerimeter {
+                    drawLabel(title, at: CGPoint(x: originX + boxW * 0.5, y: originY + boxH + 24), color: drivenColor)
+                } else {
+                    let (lp, an) = labelPoint(for: pts, region: rule.region)
+                    drawLabel(title, at: lp, color: drivenColor, anchor: an)
+                }
                 
             case .free:
                 if rule.region == .left || rule.region == .right {
@@ -936,6 +948,23 @@ extension GeometryBuilderView {
 
             case .traction:
                 // Dead-load force arrows f on the contour (the atoms stay free)
+                if rule.traction_mode == "bending_moment" {
+                    for s in pick(pts, rule.region == .outerPerimeter ? 18 : 9) {
+                        let yRel = 2.0 * (s.y - 0.5)
+                        if abs(yRel) < 0.08 { continue }
+                        let p = scr(s.x, s.y)
+                        let n = scrDir(s.nx, s.ny)
+                        let d = scrDir(-yRel * s.nx, 0.0)
+                        let mag = CGFloat(min(1.0, abs(yRel))) * 22.0
+                        let pushing = (d.x * n.x + d.y * n.y) < -0.3
+                        let start = pushing ? CGPoint(x: p.x - d.x * mag, y: p.y - d.y * mag) : CGPoint(x: p.x + n.x * 3, y: p.y + n.y * 3)
+                        let end = pushing ? p : CGPoint(x: start.x + d.x * mag, y: start.y + d.y * mag)
+                        drawVectorArrow(ctx: &ctx, start: start, end: end, color: tractionColor, lineWidth: 2.0, headLength: 5.5)
+                    }
+                    let (lp, an) = labelPoint(for: pts, region: rule.region)
+                    drawLabel("\(rName) Dead Load: Bending Moment M(α)", at: lp, color: tractionColor, anchor: an)
+                    continue
+                }
                 let cartMag = hypot(rule.tx, rule.ty)
                 if rule.traction_mode == "cartesian" && cartMag < 1e-9 { continue }
                 for s in pick(pts, rule.region == .outerPerimeter ? 18 : 7) {

@@ -360,6 +360,9 @@ struct MacroscopicGeometryConfig {
     // x = X_c + R(alpha) (X - X_c) about their pivot instead of the linearized X + alpha * v.
     mutable std::vector<char> cached_node_rotation_driven;
     mutable std::vector<Eigen::Vector2d> cached_node_rotation_pivot;
+    // Nodes driven by finite-rotation pure bending ("bending_finite") follow the exact circular-arc
+    // neutral-axis map (zero membrane stretch) with rigidly rotated end cross-sections.
+    mutable std::vector<char> cached_node_bending_finite;
     bool hasTorsionDrivenNodes() const;
     // Torque exerted on the torsion-driven rim nodes, T = sum (x - X_c) x f (z-component)
     double computeRimTorque(const UserData* userData, const std::vector<Point2D>& current_points) const;
