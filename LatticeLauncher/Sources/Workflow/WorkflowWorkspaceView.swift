@@ -90,6 +90,14 @@ public struct WorkflowWorkspaceView: View {
             }
         }
         .onChange(of: scheme) { _, _ in syncPreviewConfig() }
+        .onChange(of: scheme.specimen.isPeriodicBase) { _, _ in
+            syncPreviewConfig()
+            if specimenViewKind == .femMesh { refreshMeshPreview() }
+        }
+        .onChange(of: scheme.specimen.geometry.enabled) { _, _ in
+            syncPreviewConfig()
+            if specimenViewKind == .femMesh { refreshMeshPreview() }
+        }
         .onChange(of: selection) { _, newSel in
             if newSel == .results {
                 centerMode = .results
@@ -362,6 +370,10 @@ public struct WorkflowWorkspaceView: View {
         legacyConfig.cslKy = sp.cslKy
         legacyConfig.boundaryCondition = sp.isPeriodicBase ? .periodic : .fixed
         var g = sp.geometry
+        let isPeriodicMicro = g.microstructure.isPeriodicVoronoi || g.microstructure.mode == .periodicDislocations
+        if sp.isPeriodicBase && !isPeriodicMicro {
+            g.enabled = false
+        }
 
         if case .stage(let id) = selection, let stage = scheme.stages.first(where: { $0.id == id }) {
             switch stage.kind {

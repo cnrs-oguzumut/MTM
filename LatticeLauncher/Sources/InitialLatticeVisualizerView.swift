@@ -715,24 +715,28 @@ public struct InitialLatticeVisualizerView: View {
             HStack {
                 Text("Element #\(elemId)")
                     .font(.caption.bold())
+                    .foregroundColor(Color.white.opacity(0.95))
                 Spacer()
                 if let nodes = hoveredElementNodes {
                     Text("Nodes: \(nodes.map(String.init).joined(separator: ", "))")
                         .font(.system(size: 9, design: .monospaced))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color.white.opacity(0.68))
                 }
             }
             
-            Divider().padding(.vertical, 2)
+            Divider()
+                .overlay(Color.white.opacity(0.18))
+                .padding(.vertical, 2)
             
             if let e = hoveredElementEnergy {
                 HStack {
                     Text("Strain Energy Density (W_e):")
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color.white.opacity(0.68))
                     Spacer()
                     Text(String(format: "%.5e", e))
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Color.white.opacity(0.92))
                 }
             }
             
@@ -740,10 +744,11 @@ public struct InitialLatticeVisualizerView: View {
                 HStack {
                     Text("von Mises Stress (σ_vM):")
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color.white.opacity(0.68))
                     Spacer()
                     Text(String(format: "%.5e", vm))
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Color.white.opacity(0.92))
                 }
             }
             
@@ -751,10 +756,11 @@ public struct InitialLatticeVisualizerView: View {
                 HStack {
                     Text("Cauchy Shear Stress (σ_xy):")
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color.white.opacity(0.68))
                     Spacer()
                     Text(String(format: "%.5e", s))
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Color.white.opacity(0.92))
                 }
             }
             
@@ -762,17 +768,19 @@ public struct InitialLatticeVisualizerView: View {
                 HStack {
                     Text("Hydrostatic Pressure (p):")
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color.white.opacity(0.68))
                     Spacer()
                     Text(String(format: "%.5e", p))
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Color.white.opacity(0.92))
                 }
             }
         }
         .padding(10)
         .frame(width: 280)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .shadow(color: Color.black.opacity(0.15), radius: 4, x: 0, y: 2)
+        .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.25), radius: 5, x: 0, y: 2)
     }
     
     // MARK: - Empty Placeholder

@@ -33,6 +33,7 @@ public struct StitchedResultsView: View {
     @State private var metric: StitchedMetric = .stress
     @State private var xAxis: StitchedXAxis = .cumulativeAlpha
     @State private var selectedVTKStageID: UUID? = nil
+    @State private var showRemeshEvents: Bool = true
 
     // Synchronized playhead state between VTK viewer and stress–strain curve
     @State private var activeVTKURL: URL? = nil
@@ -53,6 +54,21 @@ public struct StitchedResultsView: View {
         Color(red: 0.85, green: 0.58, blue: 0.08),
         Color(red: 0.78, green: 0.22, blue: 0.45)
     ]
+
+    private var totalRemeshCount: Int {
+        runner.stitchedPoints.filter { $0.localIteration > 0 && $0.shouldRemesh }.count
+    }
+
+    private var remeshEvents: [StitchedCurvePoint] {
+        let events = runner.stitchedPoints.filter { $0.localIteration > 0 && $0.shouldRemesh }
+        guard events.count > 400 else { return events }
+        let stride = max(1, events.count / 300)
+        var sampled: [StitchedCurvePoint] = []
+        for i in Swift.stride(from: 0, to: events.count, by: stride) {
+            sampled.append(events[i])
+        }
+        return sampled
+    }
 
     private var savedSnapshotMarkers: [(frame: CrossStageVTKFrame, point: StitchedCurvePoint)] {
         runner.crossStageVTKFrames.compactMap { frame in
@@ -170,6 +186,30 @@ public struct StitchedResultsView: View {
                 .disabled(runner.crossStageVTKFrames.isEmpty)
                 .help("Play saved configurations synchronized with the curve playhead")
 
+                Button {
+                    showRemeshEvents.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(showRemeshEvents ? Color.white : Color.red)
+                            .frame(width: 6, height: 6)
+                        Text("Remesh (\(totalRemeshCount))")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .foregroundColor(showRemeshEvents ? .white : AppTheme.textPrimary)
+                    .background(
+                        Capsule().fill(showRemeshEvents ? Color(red: 0.78, green: 0.16, blue: 0.22) : AppTheme.elevatedSurface.opacity(0.75))
+                    )
+                    .overlay(
+                        Capsule().strokeBorder(showRemeshEvents ? Color(red: 1.0, green: 0.45, blue: 0.48) : Color.secondary.opacity(0.3), lineWidth: 0.8)
+                    )
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("Highlight Delaunay remeshing events on the curve")
+
                 if let active = activeCurvePoint {
                     HStack(spacing: 5) {
                         Circle()
@@ -264,8 +304,29 @@ public struct StitchedResultsView: View {
                             x: .value(xAxisLabel, xValue(item.point)),
                             y: .value(metric.rawValue, yValue(item.point))
                         )
-                        .foregroundStyle(AppTheme.accent.opacity(0.55))
-                        .symbolSize(compact ? 22 : 28)
+                        .foregroundStyle(AppTheme.accent.opacity(0.45))
+                        .symbolSize(compact ? 18 : 22)
+                    }
+
+                    // Red dots marking Delaunay remeshing events (excluding initial step 0)
+                    if showRemeshEvents {
+                        ForEach(remeshEvents) { pt in
+                            PointMark(
+                                x: .value(xAxisLabel, xValue(pt)),
+                                y: .value(metric.rawValue, yValue(pt))
+                            )
+                            .symbol(Circle())
+                            .symbolSize(compact ? 42 : 52)
+                            .foregroundStyle(Color.red)
+
+                            PointMark(
+                                x: .value(xAxisLabel, xValue(pt)),
+                                y: .value(metric.rawValue, yValue(pt))
+                            )
+                            .symbol(Circle().strokeBorder(lineWidth: 1.4))
+                            .symbolSize(compact ? 42 : 52)
+                            .foregroundStyle(Color.white.opacity(0.9))
+                        }
                     }
 
                     // Synchronized active playhead vertical line & highlighted dot
@@ -328,6 +389,19 @@ public struct StitchedResultsView: View {
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3)
                                 .background(Capsule().fill(AppTheme.elevatedSurface.opacity(0.6)))
+                            }
+                            if showRemeshEvents && totalRemeshCount > 0 {
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(Color.red)
+                                        .frame(width: 7, height: 7)
+                                    Text("Remeshed (\(totalRemeshCount))")
+                                        .font(.system(size: 10))
+                                        .foregroundColor(AppTheme.textPrimary)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color.red.opacity(0.14)))
                             }
                         }
                     }

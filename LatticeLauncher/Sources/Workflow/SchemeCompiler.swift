@@ -156,7 +156,8 @@ public enum SchemeCompiler {
                 if cfg.eigEvery > 0 { args.append("--eig-every=\(cfg.eigEvery)") }
                 if cfg.eigAtAvalanche { args.append("--eig-at-avalanche=1") }
 
-                if cfg.useCustomBCs || currentGeometry.enabled {
+                let isPeriodicMicroOnly = !cfg.useCustomBCs && currentGeometry.enabled && spec.isPeriodicBase
+                if isPeriodicMicroOnly || cfg.useCustomBCs || (currentGeometry.enabled && !spec.isPeriodicBase) {
                     var g = currentGeometry
                     g.enabled = true
                     g.microstructure.relax_only = false
@@ -190,7 +191,7 @@ public enum SchemeCompiler {
                         }
                     }
                     geomJSON = encodeGeometry(g)
-                    args.append("--bc=fixed")
+                    args.append(isPeriodicMicroOnly ? "--bc=periodic" : "--bc=fixed")
                     args.append("--geometry-json=\(geomPath.path)")
                     currentGeometry = g
                 } else {

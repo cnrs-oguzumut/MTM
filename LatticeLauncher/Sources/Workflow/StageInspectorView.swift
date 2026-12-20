@@ -88,11 +88,30 @@ public struct StageInspectorView: View {
                     }
                 }
                 .controlSize(.small)
+                .onChange(of: scheme.specimen.boundaryRegime) { _, newRegime in
+                    if newRegime == .periodic {
+                        let micro = scheme.specimen.geometry.microstructure
+                        let isPeriodicMicro = micro.isPeriodicVoronoi || micro.mode == .periodicDislocations
+                        if scheme.specimen.geometry.enabled && !isPeriodicMicro {
+                            scheme.specimen.geometry.enabled = false
+                        }
+                    }
+                }
+
+                if scheme.specimen.isPeriodicBase {
+                    Text("Periodic torus (T²): all atoms free, loaded via box F_ext.")
+                        .font(.caption2)
+                        .foregroundColor(AppTheme.textSecondary)
+                }
 
                 Toggle("Custom Macroscopic Geometry", isOn: $scheme.specimen.geometry.enabled)
                     .controlSize(.small)
                     .onChange(of: scheme.specimen.geometry.enabled) { _, enabled in
-                        if enabled { scheme.specimen.boundaryRegime = .finite }
+                        let micro = scheme.specimen.geometry.microstructure
+                        let isPeriodicMicro = micro.isPeriodicVoronoi || micro.mode == .periodicDislocations
+                        if enabled && !isPeriodicMicro {
+                            scheme.specimen.boundaryRegime = .finite
+                        }
                     }
 
                 if scheme.specimen.geometry.enabled {
@@ -109,6 +128,13 @@ public struct StageInspectorView: View {
                         }
                     }
                     .controlSize(.small)
+                    .onChange(of: scheme.specimen.geometry.microstructure.mode) { _, newMode in
+                        if newMode == .periodicDislocations {
+                            scheme.specimen.boundaryRegime = .periodic
+                        } else if scheme.specimen.geometry.enabled && (newMode == .singleCrystal || newMode == .bicrystal) {
+                            scheme.specimen.boundaryRegime = .finite
+                        }
+                    }
 
                     if scheme.specimen.geometry.microstructure.mode == .bicrystal {
                         HStack {
