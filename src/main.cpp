@@ -5,6 +5,7 @@
 #include "../include/experiments/acoustic_studies.h"
 #include "../include/experiments/common_simulation_helpers.h"
 #include "../include/experiments/dislocation_study.h"
+#include "../include/experiments/langevin_study.h"
 #include "../include/experiments/pbc_stress_control.h"
 #include "../include/experiments/shift_vertical_horizontal.h"
 #include "../include/experiments/shifted_dislocation_study.h"
@@ -172,6 +173,29 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  if (opts.mode == "langevin" || opts.mode == "anneal") {
+    LangevinStudyConfig lsc;
+    lsc.nx = opts.nx;
+    lsc.ny = opts.ny;
+    lsc.seed = opts.seed;
+    lsc.lattice_type = opts.lattice_type;
+    lsc.potential_mode = opts.potential_mode;
+    lsc.beta = opts.beta;
+    lsc.bulk_K = opts.bulk_K;
+    lsc.geometry_json = opts.geometry_json;
+    lsc.init_checkpoint_path = opts.init_from_checkpoint;
+    lsc.enable_remeshing = opts.enable_remeshing;
+    lsc.pre_relax_passes = opts.langevin_pre_relax_passes;
+    lsc.log_every = opts.langevin_log_every;
+    lsc.save_vtk_every = opts.save_vtk_every > 0 ? opts.save_vtk_every : 500;
+    lsc.quench_snapshots = opts.langevin_quench_vtk;
+    lsc.compact_output = opts.compact_output;
+    lsc.langevin = opts.langevin_options;
+    lsc.langevin.seed = opts.seed;
+    run_langevin_annealing_study(lsc);
+    return 0;
+  }
+
   if (opts.legacy_stress_servo) {
     example_3_stress_controlled_final_clean(0, opts.nx, opts.ny);
     return 0;
@@ -206,6 +230,9 @@ int main(int argc, char** argv) {
   lcfg.recarve_geometry = opts.recarve_geometry;
   lcfg.save_final_checkpoint = opts.save_final_checkpoint;
   lcfg.compact_output = opts.compact_output;
+  lcfg.langevin_steps_per_load = opts.langevin_steps_per_load;
+  lcfg.langevin_options = opts.langevin_options;
+  lcfg.langevin_options.seed = opts.seed;
   if (opts.mode == "positive") {
     lcfg.alpha_min = opts.alpha_start;
     lcfg.alpha_max = opts.alpha_end;

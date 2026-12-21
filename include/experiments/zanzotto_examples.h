@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "../optimization/LangevinIntegrator.h"
 #include "../output/configuration_saver.h"
 
 struct ZanzottoLoadingConfig {
@@ -37,6 +38,8 @@ struct ZanzottoLoadingConfig {
     bool recarve_geometry = false;
     bool save_final_checkpoint = true;
     bool compact_output = false;
+    int langevin_steps_per_load = 0;
+    LangevinOptions langevin_options{};
 };
 
 struct ZanzottoRestartConfig {

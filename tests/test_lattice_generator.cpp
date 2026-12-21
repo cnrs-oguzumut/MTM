@@ -626,6 +626,7 @@ void run_triangular_reference_tests();
 void run_solver_and_invariants_tests();
 void run_geometry_and_bcs_tests();
 void run_io_and_restart_tests();
+void run_langevin_tests();
 
 static void test_burgers_circuit_indexing_and_polycrystal() {
     MacroscopicGeometryConfig cfg;
@@ -758,6 +759,7 @@ int main() {
     run_solver_and_invariants_tests();
     run_geometry_and_bcs_tests();
     run_io_and_restart_tests();
+    run_langevin_tests();
     test_burgers_circuit_indexing_and_polycrystal();
 
     std::cout << "All tests passed!" << std::endl;

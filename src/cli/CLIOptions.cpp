@@ -327,6 +327,42 @@ bool parse_cli_options(int argc, char** argv, CLIOptions& opts, std::string& err
         opts.noise_level = std::stod(arg.substr(14));
       } else if (arg.rfind("--noise=", 0) == 0) {
         opts.noise_level = std::stod(arg.substr(8));
+      } else if (arg.rfind("--mode=", 0) == 0) {
+        opts.mode = arg.substr(7);
+      } else if (arg == "--langevin" || arg == "--anneal") {
+        opts.mode = "langevin";
+      } else if (arg.rfind("--kbt=", 0) == 0) {
+        opts.langevin_options.kBT = std::stod(arg.substr(6));
+      } else if (arg.rfind("--langevin-dt=", 0) == 0) {
+        opts.langevin_options.dt = std::stod(arg.substr(14));
+      } else if (arg.rfind("--langevin-steps=", 0) == 0) {
+        opts.langevin_options.num_steps = std::stoi(arg.substr(17));
+      } else if (arg.rfind("--langevin-precond=", 0) == 0) {
+        std::string p = arg.substr(19);
+        if (p == "laplacian" || p == "lap") opts.langevin_options.preconditioned = true;
+        else if (p == "none" || p == "plain" || p == "off") opts.langevin_options.preconditioned = false;
+        else {
+          error_message = "Unknown --langevin-precond='" + p + "' (use none|laplacian).";
+          return false;
+        }
+      } else if (arg.rfind("--langevin-shift=", 0) == 0) {
+        opts.langevin_options.precond_shift_rel = std::stod(arg.substr(17));
+      } else if (arg == "--langevin-mala" || arg == "--langevin-mala=1") {
+        opts.langevin_options.use_mala = true;
+      } else if (arg == "--langevin-mala=0") {
+        opts.langevin_options.use_mala = false;
+      } else if (arg.rfind("--langevin-remesh-every=", 0) == 0) {
+        opts.langevin_options.remesh_check_every = std::stoi(arg.substr(24));
+      } else if (arg.rfind("--langevin-full-remesh-every=", 0) == 0) {
+        opts.langevin_options.full_remesh_every = std::stoi(arg.substr(29));
+      } else if (arg.rfind("--langevin-log-every=", 0) == 0) {
+        opts.langevin_log_every = std::stoi(arg.substr(21));
+      } else if (arg.rfind("--langevin-quench-vtk=", 0) == 0) {
+        opts.langevin_quench_vtk = std::stoi(arg.substr(22)) != 0;
+      } else if (arg.rfind("--langevin-pre-relax=", 0) == 0) {
+        opts.langevin_pre_relax_passes = std::stoi(arg.substr(21));
+      } else if (arg.rfind("--langevin-steps-per-load=", 0) == 0) {
+        opts.langevin_steps_per_load = std::stoi(arg.substr(26));
       }
     }
   } catch (const std::exception& ex) {
@@ -335,8 +371,13 @@ bool parse_cli_options(int argc, char** argv, CLIOptions& opts, std::string& err
   }
 
   if (!std::isfinite(opts.beta) || !std::isfinite(opts.bulk_K) || !std::isfinite(opts.alpha_start) ||
-      !std::isfinite(opts.alpha_end) || !std::isfinite(opts.step_size) || !std::isfinite(opts.noise_level)) {
+      !std::isfinite(opts.alpha_end) || !std::isfinite(opts.step_size) || !std::isfinite(opts.noise_level) ||
+      !std::isfinite(opts.langevin_options.kBT) || !std::isfinite(opts.langevin_options.dt)) {
     error_message = "Error: Numeric simulation parameters must be finite.";
+    return false;
+  }
+  if (opts.langevin_options.kBT < 0.0 || opts.langevin_options.dt <= 0.0 || opts.langevin_options.num_steps < 0) {
+    error_message = "Error: Langevin parameters require kBT >= 0, dt > 0, steps >= 0.";
     return false;
   }
   if (opts.step_size == 0.0) {

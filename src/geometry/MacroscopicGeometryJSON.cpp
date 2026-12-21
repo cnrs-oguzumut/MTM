@@ -327,6 +327,8 @@ bool MacroscopicGeometryConfig::loadFromJSON(const std::string& filepath,
             out_config.microstructure.mode = MicrostructureMode::VoronoiPolycrystal;
         } else if (mode_str == "periodic_dislocations" || mode_str == "PeriodicDislocations" || mode_str == "dislocations") {
             out_config.microstructure.mode = MicrostructureMode::PeriodicDislocations;
+        } else if (mode_str == "subgrain_network" || mode_str == "SubgrainNetwork" || mode_str == "subgrain") {
+            out_config.microstructure.mode = MicrostructureMode::SubgrainNetwork;
         } else {
             out_config.microstructure.mode = MicrostructureMode::SingleCrystal;
         }
@@ -397,6 +399,19 @@ bool MacroscopicGeometryConfig::loadFromJSON(const std::string& filepath,
             out_config.microstructure.seeds.push_back(s);
             ++seed_idx;
         }
+
+        // Hallberg et al. (2026) Subgrain Network parameters
+        out_config.microstructure.subgrain_with_hagb = extractBool(micro_raw, "subgrain_with_hagb", true);
+        out_config.microstructure.subgrain_csl_m = static_cast<int>(extractDouble(micro_raw, "subgrain_csl_m", 0.0));
+        out_config.microstructure.subgrain_csl_n = static_cast<int>(extractDouble(micro_raw, "subgrain_csl_n", 0.0));
+        out_config.microstructure.subgrain_frame_frac_x = std::clamp(extractDouble(micro_raw, "subgrain_frame_frac_x", 0.14), 0.06, 0.45);
+        out_config.microstructure.subgrain_frame_frac_y = std::clamp(extractDouble(micro_raw, "subgrain_frame_frac_y", 0.14), 0.06, 0.45);
+        out_config.microstructure.subgrain_hex_nx = std::clamp(static_cast<int>(extractDouble(micro_raw, "subgrain_hex_nx", 3.0)), 1, 12);
+        out_config.microstructure.subgrain_hex_ny = std::clamp(static_cast<int>(extractDouble(micro_raw, "subgrain_hex_ny", 3.0)), 1, 12);
+        out_config.microstructure.subgrain_misorientation_deg = std::clamp(extractDouble(micro_raw, "subgrain_misorientation_deg", 2.5), 0.0, 15.0);
+        out_config.microstructure.subgrain_interior_patches = std::clamp(static_cast<int>(extractDouble(micro_raw, "subgrain_interior_patches", 6.0)), 0, 40);
+        out_config.microstructure.subgrain_patch_radius_a0 = std::clamp(extractDouble(micro_raw, "subgrain_patch_radius_a0", 3.0), 0.5, 15.0);
+        out_config.microstructure.subgrain_patch_angle_deg = std::clamp(extractDouble(micro_raw, "subgrain_patch_angle_deg", 2.5), 0.0, 15.0);
     }
 
     std::string micro_label = "SINGLE";
@@ -404,6 +419,7 @@ bool MacroscopicGeometryConfig::loadFromJSON(const std::string& filepath,
     else if (out_config.microstructure.mode == MicrostructureMode::VoronoiPolycrystal)
         micro_label = out_config.microstructure.voronoi_periodic ? "VORONOI_PERIODIC" : "VORONOI";
     else if (out_config.microstructure.mode == MicrostructureMode::PeriodicDislocations) micro_label = "PERIODIC_DISLOCATIONS";
+    else if (out_config.microstructure.mode == MicrostructureMode::SubgrainNetwork) micro_label = "SUBGRAIN_NETWORK";
 
     std::cout << "[MacroscopicGeometry] Loaded '" << out_config.preset_name << "' from " << filepath
               << " (" << out_config.cutouts.size() << " cutouts, "

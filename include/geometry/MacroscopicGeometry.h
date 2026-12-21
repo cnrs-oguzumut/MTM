@@ -173,7 +173,8 @@ enum class MicrostructureMode {
     SingleCrystal = 0,
     Bicrystal = 1,
     VoronoiPolycrystal = 2,
-    PeriodicDislocations = 3
+    PeriodicDislocations = 3,
+    SubgrainNetwork = 4
 };
 
 struct SeededDislocation {
@@ -236,6 +237,19 @@ struct MicrostructureConfig {
     bool bound_strip_excess = true;              // Keep |n_strip(j)| <= 1 (alternating +b / -b across sorted glide planes)
     bool enforce_periodic_bc = true;             // Enforce full 2D periodic boundary conditions (T^2 torus)
     std::vector<SeededDislocation> dislocations; // Explicit list of seeded glide-plane dislocations
+
+    // Hallberg et al. (2026) Fig. 1a/1b CSL Subgrain Network parameters
+    bool subgrain_with_hagb = true;              // true = Fig. 1a (Sigma-13 HAGB frame), false = Fig. 1b (LAGB-only frame)
+    int subgrain_csl_m = 0;                      // 0 = auto: (3,1) Sigma-13 27.8 deg triangular, (5,1) Sigma-13 22.6 deg square
+    int subgrain_csl_n = 0;
+    double subgrain_frame_frac_x = 0.14;         // Total vertical Grain 1 framing width fraction of Lx
+    double subgrain_frame_frac_y = 0.14;         // Total horizontal Grain 2 framing height fraction of Ly
+    int subgrain_hex_nx = 3;                     // Subgrain grid columns inside [x0, x1]
+    int subgrain_hex_ny = 3;                     // Subgrain grid rows inside [y0, y1]
+    double subgrain_misorientation_deg = 2.5;    // Random subgrain tilt offset in [-delta, +delta] relative to Grain 2
+    int subgrain_interior_patches = 6;           // Rotated circular interior dislocation patches per subgrain
+    double subgrain_patch_radius_a0 = 3.0;       // Patch radius in units of a_0
+    double subgrain_patch_angle_deg = 2.5;       // Patch rotation magnitude relative to host subgrain
 };
 
 // Deterministic Voronoi seed layout shared with the LatticeLauncher GUI (VoronoiGrainSeedModel.regenerateSeeds):
@@ -303,7 +317,8 @@ struct MacroscopicGeometryConfig {
 
     bool isPeriodicMicrostructure() const {
         return (microstructure.mode == MicrostructureMode::PeriodicDislocations && microstructure.enforce_periodic_bc) ||
-               (microstructure.mode == MicrostructureMode::VoronoiPolycrystal && microstructure.voronoi_periodic);
+               (microstructure.mode == MicrostructureMode::VoronoiPolycrystal && microstructure.voronoi_periodic) ||
+               (microstructure.mode == MicrostructureMode::SubgrainNetwork);
     }
 
     // Load from JSON file

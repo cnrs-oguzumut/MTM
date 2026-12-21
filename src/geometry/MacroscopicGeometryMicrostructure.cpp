@@ -1,6 +1,7 @@
 #include "MacroscopicGeometryInternal.h"
 #include "../../include/lattice_energy/ReferenceFrame.h"
 #include "../../include/geometry/DomainInfo.h"
+#include "../../include/geometry/LatticeGenerator.h"
 #include "../../include/optimization/LatticeOptimizer.h"
 #include "../../include/mesh/ElementTriangle2D.h"
 #include "../../include/utils/dislocation_utils.h"
@@ -199,8 +200,8 @@ MacroscopicGeometryConfig::generateMicrostructureLattice(
     const double a = (lattice_a0 > 0.0) ? lattice_a0 : 1.0;
     a0 = a;
     const double sqrt3 = std::sqrt(3.0);
-    const double size_x = nx * a;
-    const double size_y = (lattice_type == "triangular") ? (ny * a * sqrt3 * 0.5) : (ny * a);
+    double size_x = nx * a;
+    double size_y = (lattice_type == "triangular") ? (ny * a * sqrt3 * 0.5) : (ny * a);
     const double d_lat = (lattice_type == "triangular") ? (a * sqrt3 * 0.5) : a;
     const double r_box = std::hypot(size_x, size_y);
     const int n_span = static_cast<int>(std::ceil(r_box / d_lat)) + 4;
@@ -549,6 +550,213 @@ MacroscopicGeometryConfig::generateMicrostructureLattice(
         std::cout << "[Microstructure] Generated " << (periodic_voronoi ? "periodic (T^2) " : "")
                   << "2D Voronoi Polycrystal with " << ng
                   << " grains (raw points before seam filter: " << raw_points.size() << ")\n";
+    } else if (microstructure.mode == MicrostructureMode::SubgrainNetwork) {
+        // Hallberg et al. (Acta Materialia 2026) Fig. 1a/1b periodic CSL subgrain network
+        const bool is_tri = (lattice_type == "triangular");
+        int m = microstructure.subgrain_csl_m;
+        int n = microstructure.subgrain_csl_n;
+        if (m <= 0) {
+            if (is_tri) { m = 3; n = 1; } // Sigma 13, 2*theta = 27.80 deg ([111] analog)
+            else        { m = 5; n = 1; } // Sigma 13, 2*theta = 22.62 deg ([001] analog)
+        }
+        auto unit_csl = LatticeGenerator::generate_csl_lattice(lattice_type, m, n, 1, 1, a);
+        const int kx = std::max(2, static_cast<int>(std::round(size_x / std::max(1e-6, unit_csl.Lx))));
+        const int ky = std::max(2, static_cast<int>(std::round(size_y / std::max(1e-6, unit_csl.Ly))));
+        auto csl = LatticeGenerator::generate_csl_lattice(lattice_type, m, n, kx, ky, a);
+
+        size_x = csl.Lx;
+        size_y = csl.Ly;
+        x_min = 0.0;
+        y_min = 0.0;
+        Lx = size_x;
+        Ly = size_y;
+        a0 = a;
+
+        // generate_csl_lattice produces angle -theta_deg; mirror y -> Ly - y produces +theta_deg
+        const double theta_csl = csl.theta_deg;
+        const double theta2_deg = +theta_csl;
+        const double theta1_deg = microstructure.subgrain_with_hagb ? -theta_csl : +theta_csl;
+
+        const double fx = std::clamp(microstructure.subgrain_frame_frac_x, 0.06, 0.45);
+        const double fy = std::clamp(microstructure.subgrain_frame_frac_y, 0.06, 0.45);
+        const double x0 = 0.5 * fx * size_x;
+        const double x1 = (1.0 - 0.5 * fx) * size_x;
+        const double y0 = 0.5 * fy * size_y;
+        const double y1 = (1.0 - 0.5 * fy) * size_y;
+
+        auto inGrain1Band = [&](double x, double /*y*/) { return (x < x0 || x >= x1); };
+        auto inGrain2Band = [&](double x, double y) { return !inGrain1Band(x, y) && (y < y0 || y >= y1); };
+        auto inSubgrainWindow = [&](double x, double y) { return x >= x0 && x < x1 && y >= y0 && y < y1; };
+
+        auto wrapCoord = [](double v, double L) {
+            v -= L * std::floor(v / L);
+            if (v >= L) v -= L;
+            if (v < 0.0) v += L;
+            return v;
+        };
+
+        // Grain 1 (vertical framing band, wraps across x = 0 / Lx)
+        for (const auto& pt : csl.points) {
+            const double px = wrapCoord(pt.coord.x(), size_x);
+            const double py = microstructure.subgrain_with_hagb
+                ? wrapCoord(pt.coord.y(), size_y)
+                : wrapCoord(size_y - pt.coord.y(), size_y);
+            if (inGrain1Band(px, py)) {
+                raw_points.emplace_back(px, py, 0, theta1_deg);
+            }
+        }
+        // Grain 2 (horizontal framing band, wraps across y = 0 / Ly)
+        for (const auto& pt : csl.points) {
+            const double px = wrapCoord(pt.coord.x(), size_x);
+            const double py = wrapCoord(size_y - pt.coord.y(), size_y);
+            if (inGrain2Band(px, py)) {
+                raw_points.emplace_back(px, py, 1, theta2_deg);
+            }
+        }
+
+        // Staggered hexagonal subgrain centers inside [x0, x1] x [y0, y1]
+        const int nx_hex = std::max(1, microstructure.subgrain_hex_nx);
+        const int ny_hex = std::max(1, microstructure.subgrain_hex_ny);
+        const int n_sub = nx_hex * ny_hex;
+        const double win_w = x1 - x0;
+        const double win_h = y1 - y0;
+        const double dx_cell = win_w / static_cast<double>(nx_hex);
+        const double dy_cell = win_h / static_cast<double>(ny_hex);
+
+        std::vector<Eigen::Vector2d> sub_centers;
+        std::vector<double> sub_thetas;
+        sub_centers.reserve(n_sub);
+        sub_thetas.reserve(n_sub);
+
+        std::mt19937 rng(static_cast<unsigned int>(microstructure.random_seed));
+        const double misori = std::max(0.0, microstructure.subgrain_misorientation_deg);
+        std::uniform_real_distribution<double> ang_dist(-misori, misori);
+
+        for (int r = 0; r < ny_hex; ++r) {
+            const double cy = y0 + (static_cast<double>(r) + 0.5) * dy_cell;
+            const double x_stagger = (ny_hex > 1 && nx_hex > 1) ? ((r % 2 == 1) ? 0.20 * dx_cell : -0.20 * dx_cell) : 0.0;
+            for (int c = 0; c < nx_hex; ++c) {
+                const double cx = x0 + (static_cast<double>(c) + 0.5) * dx_cell + x_stagger;
+                sub_centers.emplace_back(cx, cy);
+                sub_thetas.push_back(theta2_deg + ang_dist(rng));
+            }
+        }
+
+        auto ownerSubgrain = [&](double x, double y) -> int {
+            int best = 0;
+            double best_d2 = std::numeric_limits<double>::max();
+            for (int s = 0; s < n_sub; ++s) {
+                const double dx = x - sub_centers[s].x();
+                const double dy = y - sub_centers[s].y();
+                const double d2 = dx * dx + dy * dy;
+                if (d2 < best_d2) {
+                    best_d2 = d2;
+                    best = s;
+                }
+            }
+            return best;
+        };
+
+        // Deterministic interior rotated patches (identical for HAGB & no-HAGB runs)
+        struct InteriorPatch {
+            int sub_id = 0;
+            double px = 0.0;
+            double py = 0.0;
+            double r2 = 0.0;
+            double dtheta_deg = 0.0;
+        };
+        const int n_patches_per_sub = std::max(0, microstructure.subgrain_interior_patches);
+        const double patch_r = std::max(0.5, microstructure.subgrain_patch_radius_a0) * a;
+        const double patch_r2 = patch_r * patch_r;
+        const double patch_ang = std::abs(microstructure.subgrain_patch_angle_deg);
+        std::uniform_real_distribution<double> u01(0.0, 1.0);
+        std::vector<std::vector<InteriorPatch>> sub_patches(n_sub);
+
+        if (n_patches_per_sub > 0 && patch_ang > 1e-6) {
+            for (int s = 0; s < n_sub; ++s) {
+                for (int p = 0; p < n_patches_per_sub; ++p) {
+                    double px = sub_centers[s].x();
+                    double py = sub_centers[s].y();
+                    bool found = false;
+                    for (int attempt = 0; attempt < 50; ++attempt) {
+                        const double cand_x = sub_centers[s].x() + (u01(rng) - 0.5) * 0.85 * dx_cell;
+                        const double cand_y = sub_centers[s].y() + (u01(rng) - 0.5) * 0.85 * dy_cell;
+                        if (inSubgrainWindow(cand_x, cand_y) && ownerSubgrain(cand_x, cand_y) == s &&
+                            cand_x - x0 > 0.6 * patch_r && x1 - cand_x > 0.6 * patch_r &&
+                            cand_y - y0 > 0.6 * patch_r && y1 - cand_y > 0.6 * patch_r) {
+                            px = cand_x;
+                            py = cand_y;
+                            found = true;
+                            break;
+                        }
+                    }
+                    const double sgn = (u01(rng) < 0.5) ? -1.0 : +1.0;
+                    if (found || n_patches_per_sub <= 2) {
+                        sub_patches[s].push_back(InteriorPatch{s, px, py, patch_r2, sgn * patch_ang});
+                    }
+                }
+            }
+        }
+
+        // Populate each subgrain (and its interior patches)
+        for (int s = 0; s < n_sub; ++s) {
+            const double th_s = sub_thetas[s];
+            const auto& patches = sub_patches[s];
+
+            // Base subgrain lattice excluding interior patch disks
+            appendGrainPoints(2 + s, th_s, sub_centers[s].x(), sub_centers[s].y(),
+                              [&](double x, double y) {
+                                  if (!inSubgrainWindow(x, y)) return false;
+                                  if (ownerSubgrain(x, y) != s) return false;
+                                  for (const auto& ptc : patches) {
+                                      const double dx = x - ptc.px;
+                                      const double dy = y - ptc.py;
+                                      if (dx * dx + dy * dy < ptc.r2) return false;
+                                  }
+                                  return true;
+                              });
+
+            // Interior patch disks (earlier patch wins on overlap; grain_theta_deg stores host subgrain th_s)
+            for (size_t pidx = 0; pidx < patches.size(); ++pidx) {
+                const auto& ptc = patches[pidx];
+                const double theta_rad = (th_s + ptc.dtheta_deg) * M_PI / 180.0;
+                const double cos_t = std::cos(theta_rad);
+                const double sin_t = std::sin(theta_rad);
+                const double a1x = a * cos_t, a1y = a * sin_t;
+                const double a2x = is_tri ? a * (0.5 * cos_t - 0.5 * sqrt3 * sin_t) : (-a * sin_t);
+                const double a2y = is_tri ? a * (0.5 * sin_t + 0.5 * sqrt3 * cos_t) : (a * cos_t);
+                const int span = static_cast<int>(std::ceil(patch_r / d_lat)) + 2;
+                for (int i = -span; i <= span; ++i) {
+                    for (int j = -span; j <= span; ++j) {
+                        const double x = ptc.px + i * a1x + j * a2x;
+                        const double y = ptc.py + i * a1y + j * a2y;
+                        const double dx = x - ptc.px;
+                        const double dy = y - ptc.py;
+                        if (dx * dx + dy * dy >= ptc.r2) continue;
+                        if (!inSubgrainWindow(x, y) || ownerSubgrain(x, y) != s) continue;
+                        bool shadowed = false;
+                        for (size_t prev = 0; prev < pidx; ++prev) {
+                            const double pdx = x - patches[prev].px;
+                            const double pdy = y - patches[prev].py;
+                            if (pdx * pdx + pdy * pdy < patches[prev].r2) {
+                                shadowed = true;
+                                break;
+                            }
+                        }
+                        if (!shadowed) {
+                            raw_points.emplace_back(x, y, 2 + s, th_s);
+                        }
+                    }
+                }
+            }
+        }
+
+        std::cout << "[Microstructure] Generated periodic SubgrainNetwork ("
+                  << (microstructure.subgrain_with_hagb ? "WITH HAGB frame" : "LAGB-only frame")
+                  << ", CSL m=" << m << " n=" << n << " Σ=" << csl.sigma
+                  << " θ_frame=±" << theta_csl << "°, " << nx_hex << "x" << ny_hex
+                  << " subgrains, box=" << size_x << "x" << size_y
+                  << ", raw points before seam filter: " << raw_points.size() << ")\n";
     } else {
         // Fallback SingleCrystal
         appendGrainPoints(0, fallback_theta_deg, 0.5 * size_x, 0.5 * size_y,
@@ -563,8 +771,9 @@ MacroscopicGeometryConfig::generateMicrostructureLattice(
     // (guarantees zero overlapping nodes at grain boundaries and triple junctions).
     // Periodic Voronoi: the hash grid wraps and all separations use the nearest periodic image,
     // so seams that cross the box edge are resolved exactly like interior ones.
-    const bool periodic_seams = (microstructure.mode == MicrostructureMode::VoronoiPolycrystal) &&
-                                microstructure.voronoi_periodic;
+    const bool periodic_seams = ((microstructure.mode == MicrostructureMode::VoronoiPolycrystal) &&
+                                 microstructure.voronoi_periodic) ||
+                                (microstructure.mode == MicrostructureMode::SubgrainNetwork);
     const double d_min = std::clamp(microstructure.min_seam_distance_a0, 0.15, 0.98) * a;
     const double d_min_sq = d_min * d_min;
     const double d_same_safe = std::min(d_min, 0.68 * a);

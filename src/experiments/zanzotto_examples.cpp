@@ -4,6 +4,7 @@
 #include "../../include/experiments/stability_monitor.h"
 #include "../../include/geometry/MacroscopicGeometry.h"
 #include "../../include/experiments/pbc_stress_control.h"
+#include "../../include/optimization/LangevinIntegrator.h"
 
 void memory(int caller_id, int nx, int ny, int restart_iteration) {
   // Restart simulation from a saved iteration
@@ -2135,6 +2136,49 @@ void example_1_conti_zanzotto_loading(const ZanzottoLoadingConfig& cfg) {
         element.set_reference_mesh(square_points);
         element.set_dof_mapping(full_mapping);
       }
+    }
+
+    // Optional operator-split finite-temperature Langevin burst at fixed load
+    if (cfg.langevin_steps_per_load > 0) {
+      LangevinOptions bopts = cfg.langevin_options;
+      bopts.seed = seed + static_cast<unsigned int>(i * 9973 + 1);
+      LangevinIntegrator burst(bopts);
+      PeriodicMeshContext lctx;
+      lctx.mesher = enable_remeshing ? &mesher : nullptr;
+      lctx.dndx = dndx;
+      lctx.domain_dims = domain_dims;
+      lctx.offsets = offsets;
+      lctx.F_ext = F_ext;
+      lctx.pbc = pbc;
+      UserData burstUD(square_points, elements, calculator, potential_func,
+                       potential_func_der, zero, optimal_lattice_parameter,
+                       F_ext, interior_mapping, full_mapping, active_elements,
+                       plasticity);
+      burstUD.second_derivative_function = &potential_func_sder;
+      if (has_custom_geom) {
+        burstUD.macro_geom_ptr = &macro_geom;
+        burstUD.current_alpha = alpha;
+      }
+      burst.run(x, &burstUD, &lctx, cfg.langevin_steps_per_load);
+      map_solver_array_to_points(x, square_points, interior_mapping, n_vars);
+      relax_configuration(x, &burstUD, 13);
+      map_solver_array_to_points(x, square_points, interior_mapping, n_vars);
+      if (enable_remeshing) {
+        int b_changes = 0;
+        perform_remeshing_loop_reduction(
+            x, &burstUD, {}, {}, F_ext, dndx, offsets, original_domain_map,
+            translation_map, domain_dims_point, b_changes, 10, element_area, pbc, true);
+        map_solver_array_to_points(x, square_points, interior_mapping, n_vars);
+        for (auto &element : elements) {
+          element.set_reference_mesh(square_points);
+          element.set_dof_mapping(full_mapping);
+        }
+      }
+      Eigen::Matrix2d b_stress_tensor;
+      ConfigurationSaver::calculateEnergyAndStress(&burstUD, post_energy, b_stress_tensor, true);
+      post_stress = (has_custom_geom && !is_periodic_micro)
+          ? macro_geom.extractPrimaryStress(b_stress_tensor, &square_points, alpha, &burstUD, &indenter_contacts)
+          : pbc_primary_stress(b_stress_tensor);
     }
 
     // ==================== CONCISE PER-STEP SUMMARY ====================

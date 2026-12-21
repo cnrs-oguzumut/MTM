@@ -6,6 +6,7 @@
 #include "../experiments/data_analysis.h"
 #include "../experiments/dislocation_study.h"
 #include "../experiments/stability_monitor.h"
+#include "../optimization/LangevinIntegrator.h"
 #include "../optimization/PreconditionedLBFGS.h"
 
 struct CLIOptions {
@@ -104,6 +105,13 @@ struct CLIOptions {
   int shift_h_steps = 20;
   int shift_v_steps = 20;
   bool shift_perturb = false;
+
+  // Overdamped Langevin annealing / operator-split flags
+  LangevinOptions langevin_options{};
+  int langevin_log_every = 50;
+  bool langevin_quench_vtk = true;
+  int langevin_pre_relax_passes = 5;
+  int langevin_steps_per_load = 0;
 };
 
 bool parse_cli_options(int argc, char** argv, CLIOptions& opts, std::string& error_message);
