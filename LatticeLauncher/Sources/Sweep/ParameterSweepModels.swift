@@ -18,6 +18,9 @@ public enum SweepParameterKey: Codable, Hashable, Identifiable {
     case stageStepSize(Int)
     case stageIndenterDepth(Int)
     case stageNormalRatio(Int)
+    case stageKBT(Int)
+    case stageLangevinSteps(Int)
+    case subgrainWithHAGB
 
     public var id: String { stableKey }
 
@@ -38,6 +41,9 @@ public enum SweepParameterKey: Codable, Hashable, Identifiable {
         case .stageStepSize(let i): return "stage[\(i)].stepSize"
         case .stageIndenterDepth(let i): return "stage[\(i)].indenterDepth"
         case .stageNormalRatio(let i): return "stage[\(i)].normalRatio"
+        case .stageKBT(let i): return "stage[\(i)].kBT"
+        case .stageLangevinSteps(let i): return "stage[\(i)].langevinSteps"
+        case .subgrainWithHAGB: return "subgrainWithHAGB"
         }
     }
 
@@ -58,6 +64,9 @@ public enum SweepParameterKey: Codable, Hashable, Identifiable {
         case .stageStepSize(let i): return "Stage \(i + 1): Step Size Δα"
         case .stageIndenterDepth(let i): return "Stage \(i + 1): Indenter Depth (a₀)"
         case .stageNormalRatio(let i): return "Stage \(i + 1): Normal/Shear Ratio"
+        case .stageKBT(let i): return "Stage \(i + 1): Thermal k_B T"
+        case .stageLangevinSteps(let i): return "Stage \(i + 1): Langevin Steps"
+        case .subgrainWithHAGB: return "Subgrain HAGB Frame (0/1)"
         }
     }
 
@@ -78,13 +87,35 @@ public enum SweepParameterKey: Codable, Hashable, Identifiable {
         case .stageStepSize(let i): return "S\(i + 1) dα"
         case .stageIndenterDepth(let i): return "S\(i + 1) depth"
         case .stageNormalRatio(let i): return "S\(i + 1) n/s"
+        case .stageKBT(let i): return "S\(i + 1) kBT"
+        case .stageLangevinSteps(let i): return "S\(i + 1) N_L"
+        case .subgrainWithHAGB: return "HAGB"
         }
     }
 
     public var isInteger: Bool {
         switch self {
-        case .seed, .nx, .ny, .numGrains: return true
+        case .seed, .nx, .ny, .numGrains, .stageLangevinSteps, .subgrainWithHAGB: return true
         default: return false
+        }
+    }
+
+    public var defaultAxisSpec: SweepAxisSpec {
+        switch self {
+        case .subgrainWithHAGB:
+            return .explicitValues([0, 1])
+        case .stageKBT:
+            return .explicitValues([0.02, 0.05, 0.08])
+        case .stageLangevinSteps:
+            return .intRange(start: 2000, end: 10000, step: 2000)
+        case .seed:
+            return .intRange(start: 1, end: 10, step: 1)
+        case .nx, .ny:
+            return .intRange(start: 32, end: 96, step: 16)
+        case .numGrains:
+            return .intRange(start: 4, end: 16, step: 4)
+        default:
+            return .linearRange(min: 0.01, max: 0.10, count: 5)
         }
     }
 
@@ -96,6 +127,8 @@ public enum SweepParameterKey: Codable, Hashable, Identifiable {
                 keys.append(contentsOf: [.gbAngle, .gbTheta1, .gbTheta2])
             } else if mode == .voronoi {
                 keys.append(.numGrains)
+            } else if mode == .subgrainNetwork {
+                keys.append(.subgrainWithHAGB)
             }
         }
         for (i, stage) in scheme.stages.enumerated() {
@@ -105,8 +138,16 @@ public enum SweepParameterKey: Codable, Hashable, Identifiable {
                 if c.affineMode == "combined_shear_normal" {
                     keys.append(.stageNormalRatio(i))
                 }
-            case .stressLoad:
+                if c.langevinStepsPerLoad > 0 {
+                    keys.append(.stageKBT(i))
+                }
+            case .stressLoad(let c):
                 keys.append(contentsOf: [.stageAlphaEnd(i), .stageNoise(i), .stageStepSize(i)])
+                if c.langevinStepsPerLoad > 0 {
+                    keys.append(.stageKBT(i))
+                }
+            case .thermalAnneal:
+                keys.append(contentsOf: [.stageKBT(i), .stageLangevinSteps(i)])
             case .nanoindentation:
                 keys.append(.stageIndenterDepth(i))
             case .volterraPeierls:
@@ -384,6 +425,9 @@ public struct BatchRunSummary: Codable, Identifiable, Equatable {
     public var avalancheCount: Int
     public var maxStressDrop: Double?
     public var minLambda: Double?
+    public var finalDislocations: Int?
+    public var finalMeanAbsMisorientDeg: Double?
+    public var finalDisorderFrac: Double?
     public var relativeDirectory: String
     public var errorMessage: String?
 
@@ -400,6 +444,9 @@ public struct BatchRunSummary: Codable, Identifiable, Equatable {
         avalancheCount: Int = 0,
         maxStressDrop: Double? = nil,
         minLambda: Double? = nil,
+        finalDislocations: Int? = nil,
+        finalMeanAbsMisorientDeg: Double? = nil,
+        finalDisorderFrac: Double? = nil,
         relativeDirectory: String = "",
         errorMessage: String? = nil
     ) {
@@ -415,8 +462,32 @@ public struct BatchRunSummary: Codable, Identifiable, Equatable {
         self.avalancheCount = avalancheCount
         self.maxStressDrop = maxStressDrop
         self.minLambda = minLambda
+        self.finalDislocations = finalDislocations
+        self.finalMeanAbsMisorientDeg = finalMeanAbsMisorientDeg
+        self.finalDisorderFrac = finalDisorderFrac
         self.relativeDirectory = relativeDirectory
         self.errorMessage = errorMessage
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        runIndex = try c.decode(Int.self, forKey: .runIndex)
+        runID = try c.decode(String.self, forKey: .runID)
+        status = try c.decode(BatchRunStatus.self, forKey: .status)
+        durationSec = try c.decodeIfPresent(Double.self, forKey: .durationSec) ?? 0
+        parameters = try c.decodeIfPresent([String: Double].self, forKey: .parameters) ?? [:]
+        peakStress = try c.decodeIfPresent(Double.self, forKey: .peakStress)
+        yieldStrain = try c.decodeIfPresent(Double.self, forKey: .yieldStrain)
+        finalStress = try c.decodeIfPresent(Double.self, forKey: .finalStress)
+        finalEnergy = try c.decodeIfPresent(Double.self, forKey: .finalEnergy)
+        avalancheCount = try c.decodeIfPresent(Int.self, forKey: .avalancheCount) ?? 0
+        maxStressDrop = try c.decodeIfPresent(Double.self, forKey: .maxStressDrop)
+        minLambda = try c.decodeIfPresent(Double.self, forKey: .minLambda)
+        finalDislocations = try c.decodeIfPresent(Int.self, forKey: .finalDislocations)
+        finalMeanAbsMisorientDeg = try c.decodeIfPresent(Double.self, forKey: .finalMeanAbsMisorientDeg)
+        finalDisorderFrac = try c.decodeIfPresent(Double.self, forKey: .finalDisorderFrac)
+        relativeDirectory = try c.decodeIfPresent(String.self, forKey: .relativeDirectory) ?? ""
+        errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage)
     }
 
     public func metricValue(for metric: BatchMetricKind) -> Double? {
@@ -428,6 +499,9 @@ public struct BatchRunSummary: Codable, Identifiable, Equatable {
         case .avalancheCount: return Double(avalancheCount)
         case .maxStressDrop: return maxStressDrop
         case .minLambda: return minLambda
+        case .finalDislocations: return finalDislocations.map(Double.init)
+        case .finalMeanAbsMisorientDeg: return finalMeanAbsMisorientDeg
+        case .finalDisorderFrac: return finalDisorderFrac
         case .durationSec: return durationSec
         }
     }
@@ -441,6 +515,9 @@ public enum BatchMetricKind: String, CaseIterable, Identifiable {
     case avalancheCount = "Avalanche Count"
     case maxStressDrop = "Max Stress Drop"
     case minLambda = "Min Eigenvalue λ"
+    case finalDislocations = "Final Dislocations"
+    case finalMeanAbsMisorientDeg = "Final Mean |Δθ| (°)"
+    case finalDisorderFrac = "Final Disorder Fraction"
     case durationSec = "Runtime (s)"
 
     public var id: String { rawValue }

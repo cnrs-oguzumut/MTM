@@ -109,6 +109,7 @@ struct CLIOptions {
   // Overdamped Langevin annealing / operator-split flags
   LangevinOptions langevin_options{};
   int langevin_log_every = 50;
+  int langevin_vtk_every = -1;
   bool langevin_quench_vtk = true;
   int langevin_pre_relax_passes = 5;
   int langevin_steps_per_load = 0;

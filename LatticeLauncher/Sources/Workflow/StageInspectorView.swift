@@ -138,8 +138,7 @@ public struct StageInspectorView: View {
                 .onChange(of: scheme.specimen.boundaryRegime) { _, newRegime in
                     if newRegime == .periodic {
                         let micro = scheme.specimen.geometry.microstructure
-                        let isPeriodicMicro = micro.isPeriodicVoronoi || micro.mode == .periodicDislocations
-                        if scheme.specimen.geometry.enabled && !isPeriodicMicro {
+                        if scheme.specimen.geometry.enabled && !micro.isPeriodic {
                             scheme.specimen.geometry.enabled = false
                         }
                     }
@@ -156,8 +155,7 @@ public struct StageInspectorView: View {
                     .help("Enable custom outer shapes, cutouts, bicrystals, Voronoi polycrystals, or seeded periodic dislocations (switches non-periodic shapes to Finite mode).")
                     .onChange(of: scheme.specimen.geometry.enabled) { _, enabled in
                         let micro = scheme.specimen.geometry.microstructure
-                        let isPeriodicMicro = micro.isPeriodicVoronoi || micro.mode == .periodicDislocations
-                        if enabled && !isPeriodicMicro {
+                        if enabled && !micro.isPeriodic {
                             scheme.specimen.boundaryRegime = .finite
                         }
                     }
@@ -177,9 +175,9 @@ public struct StageInspectorView: View {
                         }
                     }
                     .controlSize(.small)
-                    .help("Internal grain/defect layout: single crystal, bicrystal tilt GB, Voronoi polycrystal, or periodic dislocation dipole array.")
+                    .help("Internal grain/defect layout: single crystal, bicrystal tilt GB, Voronoi polycrystal, periodic dislocation dipole array, or CSL subgrain network.")
                     .onChange(of: scheme.specimen.geometry.microstructure.mode) { _, newMode in
-                        if newMode == .periodicDislocations {
+                        if newMode == .periodicDislocations || newMode == .subgrainNetwork {
                             scheme.specimen.boundaryRegime = .periodic
                         } else if scheme.specimen.geometry.enabled && (newMode == .singleCrystal || newMode == .bicrystal) {
                             scheme.specimen.boundaryRegime = .finite
@@ -194,6 +192,21 @@ public struct StageInspectorView: View {
                         doubleField("GB Angle (°)", value: $scheme.specimen.geometry.microstructure.gb_angle_deg, help: "Inclination angle of the planar grain boundary separating Grain 1 and Grain 2 (0° = vertical seam).")
                     } else if scheme.specimen.geometry.microstructure.mode == .voronoi {
                         intField("Grains", value: $scheme.specimen.geometry.microstructure.num_grains, range: 2...200, help: "Number of Voronoi grains filling the specimen.")
+                    } else if scheme.specimen.geometry.microstructure.mode == .subgrainNetwork {
+                        Toggle("Include Σ13 HAGB Frame (Fig. 1a)", isOn: $scheme.specimen.geometry.microstructure.subgrain_with_hagb)
+                            .controlSize(.small)
+                            .help("ON = Fig. 1a (Σ13 high-angle framing band around subgrain window). OFF = Fig. 1b (LAGB-only control with identical interior subgrains and patches).")
+                        HStack {
+                            intField("Hex Nx", value: $scheme.specimen.geometry.microstructure.subgrain_hex_nx, range: 1...20, help: "Number of hexagonal subgrain columns inside the central window.")
+                            intField("Hex Ny", value: $scheme.specimen.geometry.microstructure.subgrain_hex_ny, range: 1...20, help: "Number of hexagonal subgrain rows inside the central window.")
+                        }
+                        HStack {
+                            doubleField("Subgrain ±Δθ (°)", value: $scheme.specimen.geometry.microstructure.subgrain_misorientation_deg, help: "Random misorientation amplitude (±Δθ) of subgrains relative to the host Grain 2 orientation.")
+                            intField("Patches / Sub", value: $scheme.specimen.geometry.microstructure.subgrain_interior_patches, range: 0...40, help: "Number of rotated circular interior dislocation patches seeded inside each subgrain.")
+                        }
+                        Text("Open 'Microstructure & Grain Boundaries' below for CSL (m, n), frame fractions, and patch geometry.")
+                            .font(.caption2)
+                            .foregroundColor(AppTheme.textSecondary)
                     }
                 }
 
@@ -470,7 +483,7 @@ public struct StageInspectorView: View {
             stageKindEditor(index: idx)
                 .id(stageID)
 
-            if !scheme.stages[idx].kind.isAnalysisOnly {
+            if !scheme.stages[idx].kind.isAnalysisOnly && !isThermalAnnealStage(scheme.stages[idx].kind) {
                 VStack(alignment: .leading, spacing: 6) {
                     sectionHeader(
                         "Snapshots & Output",
@@ -545,6 +558,10 @@ public struct StageInspectorView: View {
             surgeryEditor(cfg: cfg) { updated in
                 scheme.stages[idx].kind = .geometrySurgery(updated)
             }
+        case .thermalAnneal(let cfg):
+            thermalAnnealEditor(cfg: cfg) { updated in
+                scheme.stages[idx].kind = .thermalAnneal(updated)
+            }
         case .gbEnergySweep(let cfg):
             gbSweepEditor(cfg: cfg) { updated in
                 scheme.stages[idx].kind = .gbEnergySweep(updated)
@@ -615,6 +632,16 @@ public struct StageInspectorView: View {
             Toggle("Eigenvalues at Avalanches", isOn: b.eigAtAvalanche)
                 .controlSize(.small)
                 .help("Run a stiffness eigenvalue solve immediately when a stress-drop avalanche is detected (--eig-at-avalanche=1).")
+
+            Divider()
+            thermalAssistDisclosure(
+                stepsPerLoad: b.langevinStepsPerLoad,
+                kBT: b.langevinKBT,
+                dt: b.langevinDt,
+                precond: b.langevinPreconditioner,
+                useMALA: b.langevinUseMALA,
+                remeshEvery: b.langevinRemeshEvery
+            )
 
             Divider()
             sectionHeader(
@@ -721,6 +748,164 @@ public struct StageInspectorView: View {
             Toggle("Adaptive Remeshing", isOn: b.enableRemeshing)
                 .controlSize(.small)
                 .help("Allow Delaunay edge flips (topological surgery) for plastic yielding under stress control.")
+
+            Divider()
+            thermalAssistDisclosure(
+                stepsPerLoad: b.langevinStepsPerLoad,
+                kBT: b.langevinKBT,
+                dt: b.langevinDt,
+                precond: b.langevinPreconditioner,
+                useMALA: b.langevinUseMALA,
+                remeshEvery: b.langevinRemeshEvery
+            )
+        }
+        .proCard()
+    }
+
+    private func isThermalAnnealStage(_ kind: WorkflowStageKind) -> Bool {
+        if case .thermalAnneal = kind { return true }
+        return false
+    }
+
+    private func thermalAssistDisclosure(
+        stepsPerLoad: Binding<Int>,
+        kBT: Binding<Double>,
+        dt: Binding<Double>,
+        precond: Binding<LangevinPrecondMode>,
+        useMALA: Binding<Bool>,
+        remeshEvery: Binding<Int>
+    ) -> some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 6) {
+                intField("Steps / Load", value: stepsPerLoad, range: 0...50_000, hint: "0=off", help: "Run N overdamped Langevin thermal steps after each mechanical load increment (--langevin-steps-per-load). 0 = purely athermal quasistatic loading.")
+                if stepsPerLoad.wrappedValue > 0 {
+                    HStack {
+                        doubleField("k_B T", value: kBT, help: "Reduced thermal energy k_B T during each operator-split Langevin burst.")
+                        doubleField("Step Δτ", value: dt, help: "Overdamped Langevin time step Δτ for the thermal burst.")
+                    }
+                    Picker("Mobility", selection: precond) {
+                        ForEach(LangevinPrecondMode.allCases) { p in
+                            Text(p.displayName).tag(p)
+                        }
+                    }
+                    .controlSize(.small)
+                    .help("Laplacian mobility accelerates collective dislocation/GB motion while preserving the exact Boltzmann distribution.")
+                    HStack {
+                        intField("Lawson Flip / N", value: remeshEvery, range: 0...1000, hint: "0=off", help: "In-place periodic Lawson edge-flip check cadence inside the burst.")
+                        Toggle("Exact MALA", isOn: useMALA)
+                            .controlSize(.small)
+                            .help("Enable Metropolis-Hastings acceptance correction during thermal bursts.")
+                    }
+                }
+            }
+            .padding(.top, 6)
+        } label: {
+            HStack(spacing: 6) {
+                Label("Thermal Assist (Langevin Burst)", systemImage: "flame")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                if stepsPerLoad.wrappedValue > 0 {
+                    Text("\(stepsPerLoad.wrappedValue)/load · kBT=\(DoubleField.formatDecimal(kBT.wrappedValue))")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Color.orange)
+                }
+            }
+        }
+    }
+
+    private func thermalAnnealEditor(cfg: LangevinAnnealStageConfig, onUpdate: @escaping (LangevinAnnealStageConfig) -> Void) -> some View {
+        let b = Binding(get: { cfg }, set: onUpdate)
+        return VStack(alignment: .leading, spacing: 8) {
+            sectionHeader(
+                "Overdamped Langevin Annealing",
+                helpTitle: "Overdamped Langevin Dynamics (PBC)",
+                summary: "Integrates thermally activated microstructure evolution (climb, annihilation, subgrain recovery, grain growth) on the periodic torus T² using exact FDT noise and optional Laplacian preconditioning.",
+                tip: "• Total time τ = Steps × Δτ.\n• Triangular Zanzotto needs β ≥ 3.5 (or LJ Mode 1) so the crystal stays triangular.\n• Quenched VTKs apply an L-BFGS deep-copy quench before logging so defects stand out cleanly.",
+                topic: .thermalLangevin
+            )
+            HStack {
+                doubleField("k_B T", value: b.kBT, help: "Reduced thermal energy k_B T (--kbt). Use 0.02–0.05 for dislocation recovery, 0.05–0.08 for grain boundary migration, 0 for pure gradient flow.")
+                doubleField("Step Δτ", value: b.dt, help: "Overdamped Langevin integration step Δτ (--langevin-dt). Typical: 0.002 (unadjusted) or 0.00025–0.0005 (MALA).")
+            }
+            HStack(spacing: 4) {
+                Text("T presets:")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(AppTheme.textSecondary)
+                ForEach([0.02, 0.05, 0.08, 0.12], id: \.self) { tVal in
+                    let active = abs(cfg.kBT - tVal) < 1e-6
+                    Button {
+                        var copy = cfg
+                        copy.kBT = tVal
+                        onUpdate(copy)
+                    } label: {
+                        Text(DoubleField.formatDecimal(tVal))
+                            .font(.system(size: 9.5, weight: active ? .semibold : .regular, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .foregroundColor(active ? .white : AppTheme.textPrimary)
+                            .background(Capsule().fill(active ? Color.orange : AppTheme.elevatedSurface.opacity(0.6)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+            intField("Total Steps", value: b.numSteps, range: 0...2_000_000, help: "Number of overdamped Langevin steps to execute (--langevin-steps).")
+            Text(String(format: "Total dimensionless time τ = %.3f", locale: Locale(identifier: "en_US_POSIX"), cfg.estimatedTau))
+                .font(.caption2.monospaced())
+                .foregroundColor(AppTheme.textSecondary)
+
+            Divider()
+            Picker("Mobility Preconditioner", selection: b.preconditioner) {
+                ForEach(LangevinPrecondMode.allCases) { p in
+                    Text(p.displayName).tag(p)
+                }
+            }
+            .controlSize(.small)
+            .help("Laplacian mobility M = d̄(L + λI)⁻¹ speeds up collective elastic relaxation by ~8× while preserving exact FDT.")
+            if cfg.preconditioner == .laplacian {
+                doubleField("Shift λ_rel", value: b.precondShiftRel, help: "Relative Tikhonov regularization shift for the Laplacian mobility matrix (--langevin-shift).")
+            }
+            Toggle("Exact MALA Acceptance", isOn: b.useMALA)
+                .controlSize(.small)
+                .help("Metropolis-Adjusted Langevin Algorithm (--langevin-mala=1) removes time-step bias; use small Δτ (≤ 0.0005).")
+
+            Divider()
+            Toggle("Adaptive Remeshing (Lawson + CGAL)", isOn: b.enableRemeshing)
+                .controlSize(.small)
+                .help("Enable in-place periodic Lawson edge flips and periodic full CGAL Delaunay synchronization during annealing.")
+            HStack {
+                intField("Lawson Flip / N", value: b.remeshCheckEvery, range: 0...10_000, hint: "0=off", help: "Fast O(N) in-place periodic Lawson edge-flip check cadence (--langevin-remesh-every).")
+                intField("CGAL Sync / N", value: b.fullRemeshEvery, range: 0...100_000, hint: "0=off", help: "Full CGAL Delaunay re-triangulation cadence (--langevin-full-remesh-every).")
+            }
+            intField("Pre-Relax Passes", value: b.preRelaxPasses, range: 0...50, hint: "0=off", help: "Athermal L-BFGS + remesh passes run before step 0 (--langevin-pre-relax). Set 0 when resuming a pre-deformed checkpoint.")
+
+            Divider()
+            HStack {
+                intField("Log Every N", value: b.logEvery, range: 1...100_000, help: "Append one row to langevin_log.csv every N steps (--langevin-log-every).")
+                intField("VTK Every N", value: b.saveVTKEvery, range: 0...200_000, hint: "0=end", help: "Write vtk_output/configuration_XXXXX.vtk every N steps (--langevin-vtk-every). 0 = step 0 & final step only.")
+            }
+            HStack(spacing: 4) {
+                ForEach([0, 100, 250, 500, 1000], id: \.self) { preset in
+                    let isActive = (cfg.saveVTKEvery == preset)
+                    Button {
+                        var copy = cfg
+                        copy.saveVTKEvery = preset
+                        onUpdate(copy)
+                    } label: {
+                        Text(preset == 0 ? "End (0)" : "\(preset)")
+                            .font(.system(size: 9.5, weight: isActive ? .semibold : .regular, design: .monospaced))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .foregroundColor(isActive ? .white : AppTheme.textPrimary)
+                            .background(Capsule().fill(isActive ? AppTheme.accent : AppTheme.elevatedSurface.opacity(0.6)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+            Toggle("L-BFGS Quench VTK & Metrics", isOn: b.quenchSnapshots)
+                .controlSize(.small)
+                .help("Deep-copy and quench each snapshot via L-BFGS before computing Burgers count, |Δθ|, disorder fraction, and writing VTK (--langevin-quench-vtk=1).")
         }
         .proCard()
     }
@@ -1417,6 +1602,21 @@ public struct StageInspectorView: View {
                             Button("Switch to Finite Specimen") {
                                 scheme.specimen.boundaryRegime = .finite
                                 scheme.specimen.geometry.enabled = true
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        case .switchToPeriodicSpecimen:
+                            Button("Switch to Periodic Box (PBC)") {
+                                scheme.specimen.boundaryRegime = .periodic
+                                if !scheme.specimen.geometry.microstructure.isPeriodic {
+                                    scheme.specimen.geometry.enabled = false
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        case .setTriangularZanzottoBeta:
+                            Button("Set β = 3.5 (Triangular)") {
+                                scheme.specimen.beta = 3.5
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.mini)

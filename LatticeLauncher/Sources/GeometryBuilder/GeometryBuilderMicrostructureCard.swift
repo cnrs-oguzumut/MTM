@@ -76,9 +76,9 @@ extension GeometryBuilderView {
             Spacer()
             HelpPopoverButton(
                 title: "Microstructure, Grain Boundaries & Periodic Dislocations",
-                summary: "Choose between:\n• Single Crystal: Defect-free crystal block.\n• Bicrystal (GB): Symmetric tilt or general grain boundary with Σ CSL presets.\n• 2D Voronoi: Multi-grain polycrystal or Tri-Crystal Y-junction.\n• Periodic Dislocs: Multi-plane edge dislocation dipoles (up to 100 dislocations) on a 2D periodic torus.",
-                formulaOrTip: "• For Periodic Dislocs: Net Burgers vector Σ b_k = 0 is required for 2D PBC.\n• Keep vertical plane spacing Δr ≥ 5 rows so cores do not annihilate at α = 0.",
-                docTopic: config.geometryConfig.microstructure.mode == .periodicDislocations ? .dislocationsGuide : .grainBoundaries,
+                summary: "Choose between:\n• Single Crystal: Defect-free crystal block.\n• Bicrystal (GB): Symmetric tilt or general grain boundary with Σ CSL presets.\n• 2D Voronoi: Multi-grain polycrystal or Tri-Crystal Y-junction.\n• Periodic Dislocs: Multi-plane edge dislocation dipoles (up to 100 dislocations) on a 2D periodic torus.\n• Subgrains: Hallberg et al. (2026) periodic CSL subgrain network with optional Σ13 HAGB framing band.",
+                formulaOrTip: "• For Periodic Dislocs: Net Burgers vector Σ b_k = 0 is required for 2D PBC.\n• For Subgrains: Toggle HAGB frame ON (Fig. 1a) vs OFF (Fig. 1b LAGB-only) for controlled recovery studies.",
+                docTopic: config.geometryConfig.microstructure.mode == .periodicDislocations ? .dislocationsGuide : (config.geometryConfig.microstructure.mode == .subgrainNetwork ? .thermalLangevin : .grainBoundaries),
                 onOpenDocs: onOpenDocs
             )
         }) {
@@ -89,7 +89,8 @@ extension GeometryBuilderView {
                         BlueHourTabItem(.singleCrystal, title: "Single", helpText: "Defect-free single crystal"),
                         BlueHourTabItem(.bicrystal, title: "Bicrystal", helpText: "Symmetric tilt or general grain boundary"),
                         BlueHourTabItem(.voronoi, title: "Voronoi", helpText: "2D Voronoi polycrystal or Tri-Crystal"),
-                        BlueHourTabItem(.periodicDislocations, title: "Dislocs", helpText: "Periodic edge dislocation dipoles")
+                        BlueHourTabItem(.periodicDislocations, title: "Dislocs", helpText: "Periodic edge dislocation dipoles"),
+                        BlueHourTabItem(.subgrainNetwork, title: "Subgrains", helpText: "Hallberg et al. (2026) CSL subgrain network with optional Σ13 HAGB frame")
                     ],
                     scale: .compact,
                     expandEqually: true
@@ -118,6 +119,9 @@ extension GeometryBuilderView {
                             if config.geometryConfig.microstructure.dislocations.isEmpty || hasOutOfBounds {
                                 config.geometryConfig.microstructure.regeneratePeriodicDislocations(nx: config.nx, ny: config.ny)
                             }
+                            config.boundaryCondition = .periodic
+                            config.noiseLevel = 0.0
+                        } else if newMode == .subgrainNetwork {
                             config.boundaryCondition = .periodic
                             config.noiseLevel = 0.0
                         }
@@ -561,9 +565,11 @@ extension GeometryBuilderView {
                     .background(BlueHour.midnight.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
                 } else if config.geometryConfig.microstructure.mode == .periodicDislocations {
                     periodicDislocationsSection
+                } else if config.geometryConfig.microstructure.mode == .subgrainNetwork {
+                    subgrainNetworkSection
                 }
                 
-                if config.geometryConfig.microstructure.mode == .bicrystal || config.geometryConfig.microstructure.mode == .voronoi {
+                if config.geometryConfig.microstructure.mode == .bicrystal || config.geometryConfig.microstructure.mode == .voronoi || config.geometryConfig.microstructure.mode == .subgrainNetwork {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Text("Seam Overlap (r_ij < d_min):")
@@ -649,6 +655,95 @@ extension GeometryBuilderView {
 
     func grainPaletteColor(_ gid: Int) -> Color {
         GrainPalette.color(gid)
+    }
+
+    // MARK: - Hallberg et al. (2026) CSL Subgrain Network Section
+    var subgrainNetworkSection: some View {
+        let isTri = (config.latticeSymmetry == .triangular)
+        let autoM = isTri ? 3 : 5
+        let autoN = 1
+        let activeM = config.geometryConfig.microstructure.subgrain_csl_m > 0 ? config.geometryConfig.microstructure.subgrain_csl_m : autoM
+        let activeN = config.geometryConfig.microstructure.subgrain_csl_m > 0 ? config.geometryConfig.microstructure.subgrain_csl_n : autoN
+        let cslInfo = isTri
+            ? CSLRationalizer.makeTriangularMatch(m: activeM, n: activeN)
+            : CSLRationalizer.makeMatch(m: activeM, n: activeN)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: $config.geometryConfig.microstructure.subgrain_with_hagb) {
+                Text("Include Σ13 HAGB Frame (Fig. 1a vs. Fig. 1b LAGB-only)")
+                    .font(.caption2.bold())
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .help("ON = Fig. 1a (opposite-tilt HAGB framing band around subgrain window). OFF = Fig. 1b (same-orientation LAGB-only control with identical interior subgrains and patches).")
+
+            HStack {
+                Text("CSL (m, n):")
+                    .font(.caption2.bold())
+                Spacer()
+                IntField(title: "0", value: $config.geometryConfig.microstructure.subgrain_csl_m, width: 42, minValue: 0, maxValue: 40)
+                IntField(title: "0", value: $config.geometryConfig.microstructure.subgrain_csl_n, width: 42, minValue: 0, maxValue: 40)
+            }
+            .help("Set m = 0 for automatic Σ13 framing: (3,1) 27.80° triangular or (5,1) 22.62° square.")
+
+            Text(String(format: "Active CSL: Σ%d (%d,%d) · ±%.2f° (Δθ=%.2f°) · %@",
+                        locale: Locale(identifier: "en_US_POSIX"),
+                        cslInfo.sigma, activeM, activeN, cslInfo.halfAngleDeg, cslInfo.fullMisoriDeg,
+                        config.geometryConfig.microstructure.subgrain_with_hagb ? "HAGB Frame" : "LAGB-only"))
+                .font(.system(size: 9.5, design: .monospaced))
+                .foregroundColor(config.geometryConfig.microstructure.subgrain_with_hagb ? Color.orange : Color(red: 0.31, green: 0.85, blue: 0.78))
+
+            HStack {
+                Text("Frame X / Y frac:")
+                    .font(.caption2)
+                Spacer()
+                DoubleField(title: "0.14", value: $config.geometryConfig.microstructure.subgrain_frame_frac_x, width: 52, minValue: 0.06, maxValue: 0.45)
+                DoubleField(title: "0.14", value: $config.geometryConfig.microstructure.subgrain_frame_frac_y, width: 52, minValue: 0.06, maxValue: 0.45)
+            }
+            .help("Total fraction of box width/height occupied by the periodic Grain 1 / Grain 2 framing bands (clamped to 0.06–0.45).")
+
+            HStack {
+                Text("Subgrains Nx × Ny:")
+                    .font(.caption2.bold())
+                Spacer()
+                IntField(title: "3", value: $config.geometryConfig.microstructure.subgrain_hex_nx, width: 42, minValue: 1, maxValue: 20)
+                Text("×").font(.caption2)
+                IntField(title: "3", value: $config.geometryConfig.microstructure.subgrain_hex_ny, width: 42, minValue: 1, maxValue: 20)
+            }
+
+            HStack {
+                Text("Subgrain ±Δθ (°):")
+                    .font(.caption2)
+                Spacer()
+                DoubleField(title: "2.5", value: $config.geometryConfig.microstructure.subgrain_misorientation_deg, width: 52, minValue: 0.0, maxValue: 20.0)
+                Text("Seed:").font(.caption2)
+                IntField(title: "42", value: $config.geometryConfig.microstructure.random_seed, width: 48)
+            }
+
+            Divider().padding(.vertical, 1)
+
+            Text("Interior Dislocation Patches")
+                .font(.caption2.bold())
+                .foregroundColor(BlueHour.mist)
+
+            HStack {
+                Text("Patches / Subgrain:")
+                    .font(.caption2)
+                Spacer()
+                IntField(title: "6", value: $config.geometryConfig.microstructure.subgrain_interior_patches, width: 46, minValue: 0, maxValue: 40)
+            }
+
+            HStack {
+                Text("Radius (a₀) / Angle (°):")
+                    .font(.caption2)
+                Spacer()
+                DoubleField(title: "3.0", value: $config.geometryConfig.microstructure.subgrain_patch_radius_a0, width: 52, minValue: 0.5, maxValue: 20.0)
+                DoubleField(title: "2.5", value: $config.geometryConfig.microstructure.subgrain_patch_angle_deg, width: 52, minValue: 0.0, maxValue: 25.0)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(6)
+        .background(BlueHour.midnight.opacity(0.45), in: RoundedRectangle(cornerRadius: 6))
     }
     
     // MARK: - Periodic Dislocations Section (2M Planes, 1 Dislocation Per Plane, Net b = 0)

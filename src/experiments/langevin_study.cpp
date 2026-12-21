@@ -150,21 +150,58 @@ void run_langevin_annealing_study(const LangevinStudyConfig& cfg) {
   std::vector<Point2D> points;
   DomainDimensions domain_dims(0.0, 0.0);
   double ref_theta_deg = 0.0;
+  Eigen::Matrix2d F_ext = Eigen::Matrix2d::Identity();
+  ConfigurationSaver::CheckpointData init_chk;
+  bool has_init_chk = false;
 
   if (!cfg.init_checkpoint_path.empty()) {
-    ConfigurationSaver::CheckpointData chk;
-    if (!ConfigurationSaver::loadCheckpoint(cfg.init_checkpoint_path, chk, dndx)) {
+    if (!ConfigurationSaver::loadCheckpoint(cfg.init_checkpoint_path, init_chk, dndx)) {
       std::cerr << "[Langevin] Fatal: could not load checkpoint " << cfg.init_checkpoint_path << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    points = chk.points;
+    has_init_chk = true;
+    points = init_chk.points;
+    if (std::abs(init_chk.F_ext.determinant()) > 1e-8) {
+      F_ext = init_chk.F_ext;
+    }
+    if (has_custom_geom && macro_geom.microstructure.mode == MicrostructureMode::SubgrainNetwork) {
+      for (const auto& pt : points) {
+        if (pt.grain_id == 1) {
+          ref_theta_deg = pt.grain_theta_deg;
+          break;
+        }
+      }
+    }
+    bool recovered_ref_dims = false;
     if (has_custom_geom && macro_geom.isPeriodicMicrostructure()) {
       auto [ref_pts, ref_dims] = macro_geom.generateMicrostructureLattice(
           lattice_type, nx, ny, a0, 0.0, potential_mode);
-      domain_dims = ref_dims;
-    } else {
-      DomainInfo dom = compute_domain_size(points);
-      domain_dims = DomainDimensions(dom.get_width(), dom.get_height());
+      if (ref_pts.size() == points.size()) {
+        domain_dims = ref_dims;
+        recovered_ref_dims = true;
+      }
+    }
+    if (!recovered_ref_dims) {
+      const int ref_nx = (init_chk.nx > 0) ? init_chk.nx : nx;
+      const int ref_ny = (init_chk.ny > 0) ? init_chk.ny : ny;
+      auto ref_pts = LatticeGenerator::generate_2d_lattice(ref_nx, ref_ny, a0, lattice_type);
+      if (ref_pts.size() == points.size()) {
+        DomainInfo ref_dom = compute_domain_size(ref_pts);
+        domain_dims = DomainDimensions(ref_dom.get_width(), ref_dom.get_height());
+        recovered_ref_dims = true;
+      }
+    }
+    if (!recovered_ref_dims) {
+      if (std::abs(F_ext.determinant()) > 1e-8) {
+        const Eigen::Matrix2d F_inv = F_ext.inverse();
+        std::vector<Point2D> undef_pts = points;
+        for (auto& pt : undef_pts) pt.coord = F_inv * pt.coord;
+        DomainInfo undef_dom = compute_domain_size(undef_pts);
+        domain_dims = DomainDimensions(undef_dom.get_width(), undef_dom.get_height());
+      } else {
+        DomainInfo dom = compute_domain_size(points);
+        domain_dims = DomainDimensions(dom.get_width(), dom.get_height());
+      }
     }
   } else if (has_custom_geom && macro_geom.microstructure.mode != MicrostructureMode::SingleCrystal) {
     auto [pts, dims] = macro_geom.generateMicrostructureLattice(
@@ -186,7 +223,6 @@ void run_langevin_annealing_study(const LangevinStudyConfig& cfg) {
   }
 
   const bool pbc = true;
-  const Eigen::Matrix2d F_ext = Eigen::Matrix2d::Identity();
   const Point2D domain_dims_point(domain_dims.size_x, domain_dims.size_y);
 
   auto [original_domain_map, translation_map] =
@@ -204,11 +240,30 @@ void run_langevin_annealing_study(const LangevinStudyConfig& cfg) {
   x.setlength(2 * n_vars);
   map_points_to_solver_array(x, points, interior_mapping, n_vars);
 
-  auto [elements, active_elements] = mesher.createMesh(points, x, F_ext, &dndx);
-  for (auto& el : elements) {
-    el.set_reference_mesh(points);
-    el.set_dof_mapping(full_mapping);
-    el.setExternalDeformation(F_ext);
+  std::vector<ElementTriangle2D> elements;
+  std::vector<size_t> active_elements;
+  if (has_init_chk && !init_chk.active_elements.empty()) {
+    for (size_t e : init_chk.active_elements) {
+      if (e >= init_chk.elements.size()) continue;
+      active_elements.push_back(elements.size());
+      elements.push_back(init_chk.elements[e]);
+    }
+    for (auto& el : elements) {
+      el.set_shape_derivatives(dndx);
+      el.setReferenceArea(element_area);
+      el.set_dof_mapping(full_mapping);
+      el.set_reference_mesh(points);
+      el.setExternalDeformation(F_ext);
+    }
+  } else {
+    auto [mesh_elems, mesh_active] = mesher.createMesh(points, x, F_ext, &dndx);
+    elements = std::move(mesh_elems);
+    active_elements = std::move(mesh_active);
+    for (auto& el : elements) {
+      el.set_reference_mesh(points);
+      el.set_dof_mapping(full_mapping);
+      el.setExternalDeformation(F_ext);
+    }
   }
 
   UserData userData(points, elements, calculator, potential_func, potential_func_der,
@@ -379,15 +434,15 @@ void run_langevin_annealing_study(const LangevinStudyConfig& cfg) {
       });
 
   // Save final checkpoint
-  map_solver_array_to_points(x, userData.points, interior_mapping, n_vars);
-  {
+  if (cfg.save_final_checkpoint) {
+    map_solver_array_to_points(x, userData.points, interior_mapping, n_vars);
     ConfigurationSaver::CheckpointData chk;
     chk.nx = nx;
     chk.ny = ny;
     chk.iteration = summary.steps_completed;
-    chk.current_alpha = summary.tau_elapsed;
+    chk.current_alpha = has_init_chk ? init_chk.current_alpha : summary.tau_elapsed;
     chk.step_size = cfg.langevin.dt;
-    chk.alpha_end = summary.tau_elapsed;
+    chk.alpha_end = has_init_chk ? init_chk.alpha_end : summary.tau_elapsed;
     chk.mode = "langevin";
     chk.seed = cfg.seed;
     chk.enable_remeshing = cfg.enable_remeshing;
@@ -396,7 +451,7 @@ void run_langevin_annealing_study(const LangevinStudyConfig& cfg) {
     chk.elements = userData.elements;
     chk.active_elements = userData.active_elements;
     chk.reference_frame_tag = (reference_frame() == ReferenceFrame::Triangular) ? "triangular" : "square";
-    ConfigurationSaver::saveCheckpoint("checkpoints/final_state.chk", chk);
+    ConfigurationSaver::saveCheckpoint("checkpoints/final.chk", chk);
   }
 
   std::cout << "======================================================================\n"

@@ -249,7 +249,12 @@ public struct SchemeOutlineView: View {
     }
 
     private func stageSubtitle(_ stage: WorkflowStage, state: WorkflowStageRunState) -> String {
-        if case .running = state { return state.statusLabel }
+        if case .running(let step, let alpha, _, _, _) = state {
+            if case .thermalAnneal = stage.kind {
+                return "Step \(step) · τ=\(DoubleField.formatDecimal(alpha))"
+            }
+            return state.statusLabel
+        }
         if case .completed = state { return state.statusLabel }
         if case .failed = state { return state.statusLabel }
         if case .stopped = state { return state.statusLabel }
@@ -257,9 +262,13 @@ public struct SchemeOutlineView: View {
         case .equilibrateRelax:
             return "Equilibrate at α = 0"
         case .strainLoad(let c):
-            return String(format: "α: %.3f → %.3f", c.alphaStart, c.alphaEnd)
+            let base = String(format: "α: %.3f → %.3f", locale: Locale(identifier: "en_US_POSIX"), c.alphaStart, c.alphaEnd)
+            return c.langevinStepsPerLoad > 0 ? "\(base) · +kBT=\(DoubleField.formatDecimal(c.langevinKBT))" : base
         case .stressLoad(let c):
-            return String(format: "%@: %.3f → %.3f", c.preset, c.stressStart, c.stressEnd)
+            let base = String(format: "%@: %.3f → %.3f", locale: Locale(identifier: "en_US_POSIX"), c.preset, c.stressStart, c.stressEnd)
+            return c.langevinStepsPerLoad > 0 ? "\(base) · +kBT=\(DoubleField.formatDecimal(c.langevinKBT))" : base
+        case .thermalAnneal(let c):
+            return "kBT=\(DoubleField.formatDecimal(c.kBT)) · \(c.numSteps) steps (τ=\(DoubleField.formatDecimal(c.estimatedTau)))"
         case .nanoindentation(let c):
             return String(format: "d: %.1f→%.1f a₀, Δx=%.1f", c.startDepthA0, c.endDepthA0, c.lateralStrokeA0)
         case .staircaseShift(let c):
@@ -308,6 +317,7 @@ public struct SchemeOutlineView: View {
         Section("Loading & Contact") {
             Button { appendStage("strain") } label: { Label("Strain Load (incl. Bending / K-Field)", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
             Button { appendStage("stress") } label: { Label("Stress / Force Control", systemImage: "arrow.up.and.down.and.arrow.left.and.right") }
+            Button { appendStage("anneal") } label: { Label("Thermal Anneal (Langevin)", systemImage: "flame.fill") }
             Button { appendStage("indent") } label: { Label("Nanoindentation (Load / Scratch / Unload)", systemImage: "arrow.down.to.line.compact") }
             Button { appendStage("shift") } label: { Label("Staircase Shift (--shift)", systemImage: "stairs") }
             Button { appendStage("peierls") } label: { Label("Volterra Dislocation / Peierls", systemImage: "circle.dotted") }

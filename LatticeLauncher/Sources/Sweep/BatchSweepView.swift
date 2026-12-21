@@ -120,8 +120,8 @@ public struct BatchSweepView: View {
                     }
 
                     Button {
-                        let key = availableKeys.first ?? .seed
-                        scheme.sweep.axes.append(SweepAxis(key: key, spec: .linearRange(min: 0.01, max: 0.10, count: 5)))
+                        let key = availableKeys.first(where: { k in !scheme.sweep.axes.contains(where: { $0.key == k }) }) ?? availableKeys.first ?? .seed
+                        scheme.sweep.axes.append(SweepAxis(key: key, spec: key.defaultAxisSpec))
                     } label: {
                         Label("Add Sweep Axis", systemImage: "plus.circle.fill")
                             .font(.caption.weight(.semibold))
@@ -238,6 +238,9 @@ public struct BatchSweepView: View {
                 .labelsHidden()
                 .controlSize(.mini)
                 .help("Specimen or stage parameter varied along this axis.")
+                .onChange(of: a.key) { _, newKey in
+                    axis.spec.wrappedValue = newKey.defaultAxisSpec
+                }
                 Button {
                     scheme.sweep.axes.removeAll { $0.id == a.id }
                 } label: {

@@ -12,6 +12,9 @@ public struct StageRunSummary: Equatable {
     public let finalEnergy: Double?
     public let avalancheCount: Int
     public let minLambda: Double?
+    public let finalDislocations: Int?
+    public let finalMeanAbsMisorientDeg: Double?
+    public let finalDisorderFrac: Double?
 
     public init(
         stepCount: Int = 0,
@@ -20,7 +23,10 @@ public struct StageRunSummary: Equatable {
         peakStress: Double? = nil,
         finalEnergy: Double? = nil,
         avalancheCount: Int = 0,
-        minLambda: Double? = nil
+        minLambda: Double? = nil,
+        finalDislocations: Int? = nil,
+        finalMeanAbsMisorientDeg: Double? = nil,
+        finalDisorderFrac: Double? = nil
     ) {
         self.stepCount = stepCount
         self.finalAlpha = finalAlpha
@@ -29,6 +35,9 @@ public struct StageRunSummary: Equatable {
         self.finalEnergy = finalEnergy
         self.avalancheCount = avalancheCount
         self.minLambda = minLambda
+        self.finalDislocations = finalDislocations
+        self.finalMeanAbsMisorientDeg = finalMeanAbsMisorientDeg
+        self.finalDisorderFrac = finalDisorderFrac
     }
 }
 
@@ -54,9 +63,9 @@ public enum WorkflowStageRunState: Equatable {
         switch self {
         case .pending: return "Pending"
         case .running(let step, let alpha, _, _, _):
-            return String(format: "Step %d · α=%.3f", step, alpha)
+            return String(format: "Step %d · α=%.3f", locale: Locale(identifier: "en_US_POSIX"), step, alpha)
         case .completed(let dur, _, _):
-            return String(format: "Done (%.1fs)", dur)
+            return String(format: "Done (%.1fs)", locale: Locale(identifier: "en_US_POSIX"), dur)
         case .failed(let code, _):
             return "Failed (\(code))"
         case .stopped:
@@ -115,6 +124,16 @@ public struct StitchedCurvePoint: Identifiable, Equatable {
     public let appliedSigmaXY: Double?
     public let burgers: Double?
     public let coreStart: Double?
+    public var isLangevin: Bool = false
+    public var tau: Double? = nil
+    public var energyLive: Double? = nil
+    public var energyQuenched: Double? = nil
+    public var minDetF: Double? = nil
+    public var dislocations: Int? = nil
+    public var meanAbsMisorientDeg: Double? = nil
+    public var stdOrientDeg: Double? = nil
+    public var disorderFrac: Double? = nil
+    public var flips: Int? = nil
 
     public func value(for component: StressComponentType) -> Double {
         switch component {
@@ -460,6 +479,94 @@ public enum EnergyStressCSVParser {
     }
 }
 
+public enum LangevinLogCSVParser {
+    public struct ParsedRow {
+        public let step: Int
+        public let tau: Double
+        public let energyLive: Double
+        public let energyQuenched: Double
+        public let minDetF: Double
+        public let accepted: Bool
+        public let halvings: Int
+        public let flips: Int
+        public let fullRemesh: Bool
+        public let dislocations: Int
+        public let meanAbsMisorientDeg: Double
+        public let stdOrientDeg: Double
+        public let disorderFrac: Double
+        public let gradRMS: Double
+    }
+
+    public static func parse(fileAt path: String) -> [ParsedRow] {
+        guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+        let lines = content.components(separatedBy: .newlines)
+        var colMap: [String: Int] = [:]
+        var rows: [ParsedRow] = []
+        rows.reserveCapacity(lines.count)
+
+        for raw in lines {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            let parts = trimmed.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.first == "Step" {
+                colMap = [:]
+                for (i, name) in parts.enumerated() { colMap[name] = i }
+                continue
+            }
+            func dCol(_ name: String, _ fallbackIdx: Int, fallback: Double = 0.0) -> Double {
+                let idx = colMap[name] ?? fallbackIdx
+                guard idx < parts.count, let v = Double(parts[idx]), v.isFinite else { return fallback }
+                return v
+            }
+            func iCol(_ name: String, _ fallbackIdx: Int, fallback: Int = 0) -> Int {
+                let idx = colMap[name] ?? fallbackIdx
+                guard idx < parts.count, let v = Int(parts[idx]) else { return fallback }
+                return v
+            }
+            guard parts.count >= 4, let step = Int(parts[0]) else { continue }
+            let tau = dCol("Tau", 1)
+            let eLive = dCol("EnergyLive", 2)
+            let eQuench = dCol("EnergyQuenched", 3, fallback: eLive)
+            rows.append(ParsedRow(
+                step: step,
+                tau: tau,
+                energyLive: eLive,
+                energyQuenched: eQuench,
+                minDetF: dCol("MinDetF", 4, fallback: 1.0),
+                accepted: iCol("Accepted", 5, fallback: 1) != 0,
+                halvings: iCol("Halvings", 6),
+                flips: iCol("Flips", 7),
+                fullRemesh: iCol("FullRemesh", 8) != 0,
+                dislocations: iCol("Dislocations", 9),
+                meanAbsMisorientDeg: dCol("MeanAbsMisorientDeg", 10),
+                stdOrientDeg: dCol("StdOrientDeg", 11),
+                disorderFrac: dCol("DisorderFrac", 12),
+                gradRMS: dCol("GradRMS", 13)
+            ))
+        }
+        return rows
+    }
+
+    public static func summarize(directory: String) -> StageRunSummary {
+        let csvPath = (directory as NSString).appendingPathComponent("langevin_log.csv")
+        let rows = parse(fileAt: csvPath)
+        guard let last = rows.last else { return StageRunSummary() }
+        let remeshCount = rows.filter { $0.step > 0 && ($0.flips > 0 || $0.fullRemesh) }.count
+        return StageRunSummary(
+            stepCount: last.step,
+            finalAlpha: last.tau,
+            finalStress: nil,
+            peakStress: nil,
+            finalEnergy: last.energyQuenched,
+            avalancheCount: remeshCount,
+            minLambda: nil,
+            finalDislocations: last.dislocations,
+            finalMeanAbsMisorientDeg: last.meanAbsMisorientDeg,
+            finalDisorderFrac: last.disorderFrac
+        )
+    }
+}
+
 // MARK: - Sequential Multi-Stage Workflow Runner
 
 @MainActor
@@ -586,11 +693,18 @@ public final class WorkflowRunner: ObservableObject {
     }
 
     public func stitchedCSVString() -> String {
-        var lines = ["GlobalIndex,StageIndex,StageName,LocalIteration,Alpha,CumulativeAlpha,PreStress,PostStress,PreEnergy,PostEnergy,EffectiveStrain,IndenterLoad,Remeshed,CauchyXX,CauchyXY,CauchyYY,HydrostaticPressure,Piola11,Piola12,Piola22,VonMisesAvg,VonMisesMax,MeanContactPressure,ContactAtoms"]
+        var lines = ["GlobalIndex,StageIndex,StageName,LocalIteration,Alpha,CumulativeAlpha,PreStress,PostStress,PreEnergy,PostEnergy,EffectiveStrain,IndenterLoad,Remeshed,CauchyXX,CauchyXY,CauchyYY,HydrostaticPressure,Piola11,Piola12,Piola22,VonMisesAvg,VonMisesMax,MeanContactPressure,ContactAtoms,Tau,EnergyLive,EnergyQuenched,Dislocations,MeanAbsMisorientDeg,StdOrientDeg,DisorderFrac,Flips"]
         lines.reserveCapacity(stitchedPoints.count + 1)
+        func optD(_ v: Double?) -> String {
+            guard let v else { return "" }
+            return String(format: "%.8f", locale: Locale(identifier: "en_US_POSIX"), v)
+        }
+        func optI(_ v: Int?) -> String {
+            v.map { "\($0)" } ?? ""
+        }
         for p in stitchedPoints {
             let safeName = p.stageName.replacingOccurrences(of: ",", with: ";")
-            lines.append(String(
+            let base = String(
                 format: "%d,%d,%@,%d,%.8f,%.8f,%.8f,%.8f,%.8f,%.8f,%.8f,%.8f,%d,%.8f,%.8f,%.8f,%.8f,%.8f,%.8f,%.8f,%.8f,%.8f,%.8f,%.4f",
                 locale: Locale(identifier: "en_US_POSIX"),
                 p.globalIndex, p.stageIndex, safeName, p.localIteration,
@@ -600,7 +714,9 @@ public final class WorkflowRunner: ObservableObject {
                 p.cauchyXX, p.cauchyXY, p.cauchyYY, p.hydrostaticPressure,
                 p.piola11, p.piola12, p.piola22, p.vonMisesAvg, p.vonMisesMax,
                 p.meanContactPressure, p.contactAtoms
-            ))
+            )
+            let thermal = "\(optD(p.tau)),\(optD(p.energyLive)),\(optD(p.energyQuenched)),\(optI(p.dislocations)),\(optD(p.meanAbsMisorientDeg)),\(optD(p.stdOrientDeg)),\(optD(p.disorderFrac)),\(optI(p.flips))"
+            lines.append("\(base),\(thermal)")
         }
         return lines.joined(separator: "\n")
     }
@@ -611,7 +727,7 @@ public final class WorkflowRunner: ObservableObject {
 
     public func exportAvalanchesCSV(to url: URL) throws {
         var lines = ["GlobalIndex,StageIndex,StageName,LocalIteration,Alpha,CumulativeAlpha,PreStress,PostStress,StressDrop,PreEnergy,PostEnergy,EnergyDrop"]
-        for p in stitchedPoints where p.localIteration > 0 && p.shouldRemesh {
+        for p in stitchedPoints where p.localIteration > 0 && p.shouldRemesh && !p.isLangevin {
             let safeName = p.stageName.replacingOccurrences(of: ",", with: ";")
             lines.append(String(
                 format: "%d,%d,%@,%d,%.8f,%.8f,%.8f,%.8f,%.8f,%.8f,%.8f,%.8f",
@@ -682,6 +798,7 @@ public final class WorkflowRunner: ObservableObject {
                 // Clear stale CSVs when re-running a stage
                 if !job.isAnalysisOnly {
                     try? fm.removeItem(at: job.workingDirectory.appendingPathComponent("energy_stress_log.csv"))
+                    try? fm.removeItem(at: job.workingDirectory.appendingPathComponent("langevin_log.csv"))
                 }
 
                 self.enqueueLog(stageID: job.stageID, text: "=== Stage \(idx + 1)/\(jobs.count): \(job.stageName) ===")
@@ -723,10 +840,13 @@ public final class WorkflowRunner: ObservableObject {
                               fm.fileExists(atPath: expected) else { return nil }
                         return expected
                     }()
-                    let summary = EnergyStressCSVParser.summarize(
+                    let mechSummary = EnergyStressCSVParser.summarize(
                         directory: job.workingDirectory.path,
                         stressDropThreshold: scheme.solverDefaults.stressDropThreshold
                     )
+                    let summary = mechSummary.stepCount > 0
+                        ? mechSummary
+                        : LangevinLogCSVParser.summarize(directory: job.workingDirectory.path)
                     self.stageStates[job.stageID] = .completed(duration: duration, finalCheckpointPath: chkPath, summary: summary)
                     self.enqueueLog(stageID: job.stageID, text: String(format: "✓ Completed in %.2fs", duration))
                     self.refreshStitchedResults(jobs: jobs)
@@ -865,7 +985,18 @@ public final class WorkflowRunner: ObservableObject {
                             elapsed: stageElapsed
                         )
                     } else {
-                        self.stageStates[activeID] = .running(step: 0, alpha: 0, stress: 0, energy: 0, elapsed: stageElapsed)
+                        let langPath = job.workingDirectory.appendingPathComponent("langevin_log.csv").path
+                        if let lastL = LangevinLogCSVParser.parse(fileAt: langPath).last {
+                            self.stageStates[activeID] = .running(
+                                step: lastL.step,
+                                alpha: lastL.tau,
+                                stress: Double(lastL.dislocations),
+                                energy: lastL.energyQuenched,
+                                elapsed: stageElapsed
+                            )
+                        } else {
+                            self.stageStates[activeID] = .running(step: 0, alpha: 0, stress: 0, energy: 0, elapsed: stageElapsed)
+                        }
                     }
                 }
                 _ = stressDropThreshold
@@ -1101,6 +1232,70 @@ public final class WorkflowRunner: ObservableObject {
                         coreStart: row.coreStart
                     ))
                     globalIdx += 1
+                }
+            } else {
+                let langPath = job.workingDirectory.appendingPathComponent("langevin_log.csv").path
+                let langRows = LangevinLogCSVParser.parse(fileAt: langPath)
+                if !langRows.isEmpty {
+                    boundaries.append(StageBoundaryMarker(
+                        stageID: job.stageID,
+                        stageIndex: job.stageIndex,
+                        stageName: job.stageName,
+                        globalIndex: globalIdx,
+                        cumulativeAlpha: cumulativeAlpha
+                    ))
+                    var prevTau = langRows[0].tau
+                    for (rIdx, row) in langRows.enumerated() {
+                        if rIdx > 0 {
+                            cumulativeAlpha += abs(row.tau - prevTau)
+                            prevTau = row.tau
+                        }
+                        points.append(StitchedCurvePoint(
+                            id: "\(job.stageIndex)-L\(row.step)-\(globalIdx)",
+                            globalIndex: globalIdx,
+                            stageID: job.stageID,
+                            stageIndex: job.stageIndex,
+                            stageName: job.stageName,
+                            localIteration: row.step,
+                            alpha: row.tau,
+                            cumulativeAlpha: cumulativeAlpha,
+                            postStress: 0.0,
+                            preStress: 0.0,
+                            postEnergy: row.energyQuenched,
+                            preEnergy: row.energyLive,
+                            effectiveStrain: row.tau,
+                            indenterLoad: 0.0,
+                            shouldRemesh: (row.flips > 0 || row.fullRemesh),
+                            cauchyXX: 0.0,
+                            cauchyXY: 0.0,
+                            cauchyYY: 0.0,
+                            hydrostaticPressure: 0.0,
+                            piola11: 0.0,
+                            piola12: 0.0,
+                            piola22: 0.0,
+                            vonMisesAvg: 0.0,
+                            vonMisesMax: 0.0,
+                            meanContactPressure: 0.0,
+                            contactAtoms: 0.0,
+                            elasticEnergy: nil,
+                            coreShift: nil,
+                            coreShiftRelaxed: nil,
+                            appliedSigmaXY: nil,
+                            burgers: nil,
+                            coreStart: nil,
+                            isLangevin: true,
+                            tau: row.tau,
+                            energyLive: row.energyLive,
+                            energyQuenched: row.energyQuenched,
+                            minDetF: row.minDetF,
+                            dislocations: row.dislocations,
+                            meanAbsMisorientDeg: row.meanAbsMisorientDeg,
+                            stdOrientDeg: row.stdOrientDeg,
+                            disorderFrac: row.disorderFrac,
+                            flips: row.flips
+                        ))
+                        globalIdx += 1
+                    }
                 }
             }
             let stageEndGlobalIdx = globalIdx

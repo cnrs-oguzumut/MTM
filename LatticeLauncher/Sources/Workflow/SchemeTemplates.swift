@@ -13,7 +13,10 @@ public enum SchemeTemplates {
             pureBendingFiniteArc(),
             microCantileverBending(),
             threePointBending(),
-            momentControlledPureBending()
+            momentControlledPureBending(),
+            hallbergSubgrainRecovery(),
+            periodicPolycrystalAnneal(),
+            deformAnnealReload()
         ]
     }
 
@@ -352,6 +355,116 @@ public enum SchemeTemplates {
                         stressStart: 0.0, stressEnd: 0.12, stressStep: 0.005, enableRemeshing: true,
                         noiseLevel: 0.0, useSpecimenTractions: true, boundaryRules: rules
                     ))
+                )
+            ]
+        )
+    }
+
+    public static func hallbergSubgrainRecovery() -> WorkflowScheme {
+        var spec = SpecimenDefinition()
+        spec.nx = 64; spec.ny = 64
+        spec.latticeSymmetry = .triangular
+        spec.potentialMode = .zanzotto
+        spec.beta = 3.5; spec.bulkK = 5.0
+        spec.boundaryRegime = .periodic
+        spec.geometry.enabled = true
+        spec.geometry.outer_shape = .rectangle
+        spec.geometry.microstructure.mode = .subgrainNetwork
+        spec.geometry.microstructure.subgrain_with_hagb = true
+        spec.geometry.microstructure.subgrain_hex_nx = 3
+        spec.geometry.microstructure.subgrain_hex_ny = 3
+        spec.geometry.microstructure.subgrain_misorientation_deg = 2.5
+        spec.geometry.microstructure.subgrain_interior_patches = 4
+        spec.geometry.microstructure.subgrain_patch_radius_a0 = 2.5
+        spec.geometry.microstructure.subgrain_patch_angle_deg = 2.5
+        spec.geometry.microstructure.random_seed = 42
+
+        return WorkflowScheme(
+            name: "Hallberg Subgrain Recovery (Σ13 HAGB)",
+            notes: "64×64 periodic triangular CSL Σ13 subgrain network (Fig. 1a) annealed with Laplacian-preconditioned overdamped Langevin dynamics (toggle HAGB OFF for Fig. 1b control).",
+            specimen: spec,
+            stages: [
+                WorkflowStage(
+                    name: "Thermal Anneal (kBT=0.05)",
+                    kind: .thermalAnneal(LangevinAnnealStageConfig(
+                        kBT: 0.05, dt: 0.002, numSteps: 5000,
+                        preconditioner: .laplacian, precondShiftRel: 1e-4, useMALA: false,
+                        enableRemeshing: true, remeshCheckEvery: 10, fullRemeshEvery: 500,
+                        preRelaxPasses: 5, logEvery: 50, saveVTKEvery: 250, quenchSnapshots: true
+                    ))
+                )
+            ]
+        )
+    }
+
+    public static func periodicPolycrystalAnneal() -> WorkflowScheme {
+        var spec = SpecimenDefinition()
+        spec.nx = 64; spec.ny = 64
+        spec.latticeSymmetry = .triangular
+        spec.potentialMode = .zanzotto
+        spec.beta = 3.5; spec.bulkK = 5.0
+        spec.boundaryRegime = .periodic
+        spec.geometry.enabled = true
+        spec.geometry.outer_shape = .rectangle
+        spec.geometry.microstructure.mode = .voronoi
+        spec.geometry.microstructure.voronoi_periodic = true
+        spec.geometry.microstructure.num_grains = 12
+        spec.geometry.microstructure.random_seed = 42
+        spec.geometry.microstructure.theta_min_deg = -28.0
+        spec.geometry.microstructure.theta_max_deg = 28.0
+        spec.geometry.microstructure.min_misorientation_deg = 8.0
+        let aspect = Double(spec.nx) / (Double(spec.ny) * sqrt(3.0) / 2.0)
+        spec.geometry.microstructure.regenerateSeeds(aspect: aspect, symmetryDeg: 60.0)
+
+        return WorkflowScheme(
+            name: "Periodic Polycrystal Grain Growth (Langevin)",
+            notes: "64×64 periodic triangular 12-grain Voronoi polycrystal annealed with Laplacian-preconditioned Langevin dynamics (β = 3.5 keeps triangular ground state).",
+            specimen: spec,
+            stages: [
+                WorkflowStage(
+                    name: "Grain Growth Anneal (kBT=0.06)",
+                    kind: .thermalAnneal(LangevinAnnealStageConfig(
+                        kBT: 0.06, dt: 0.002, numSteps: 10000,
+                        preconditioner: .laplacian, precondShiftRel: 1e-4, useMALA: false,
+                        enableRemeshing: true, remeshCheckEvery: 10, fullRemeshEvery: 500,
+                        preRelaxPasses: 5, logEvery: 100, saveVTKEvery: 500, quenchSnapshots: true
+                    ))
+                )
+            ]
+        )
+    }
+
+    public static func deformAnnealReload() -> WorkflowScheme {
+        var spec = SpecimenDefinition()
+        spec.nx = 40; spec.ny = 40
+        spec.latticeSymmetry = .triangular
+        spec.potentialMode = .zanzotto
+        spec.beta = 3.5; spec.bulkK = 5.0
+        spec.boundaryRegime = .periodic
+
+        return WorkflowScheme(
+            name: "Deform → Thermal Anneal → Reload",
+            notes: "Three-stage recovery protocol: shear past yield, hold at fixed F_ext under Langevin annealing, then reload to measure recovery softening.",
+            specimen: spec,
+            stages: [
+                WorkflowStage(
+                    name: "Pre-Shear Past Yield (0 → 0.16)",
+                    kind: .strainLoad(StrainLoadStageConfig(alphaStart: 0.0, alphaEnd: 0.16, stepSize: 0.002, enableRemeshing: true, noiseLevel: 0.04))
+                ),
+                WorkflowStage(
+                    name: "Thermal Recovery Anneal",
+                    kind: .thermalAnneal(LangevinAnnealStageConfig(
+                        kBT: 0.05, dt: 0.002, numSteps: 3000,
+                        preconditioner: .laplacian, precondShiftRel: 1e-4, useMALA: false,
+                        enableRemeshing: true, remeshCheckEvery: 10, fullRemeshEvery: 500,
+                        preRelaxPasses: 0, logEvery: 50, saveVTKEvery: 250, quenchSnapshots: true
+                    )),
+                    handoff: StageHandoffPolicy(usePreviousCheckpoint: true, reanchorReference: false, resetPlasticMemory: false, saveFinalCheckpoint: true)
+                ),
+                WorkflowStage(
+                    name: "Reload Shear (0.16 → 0.28)",
+                    kind: .strainLoad(StrainLoadStageConfig(alphaStart: 0.16, alphaEnd: 0.28, stepSize: 0.002, enableRemeshing: true, noiseLevel: 0.0)),
+                    handoff: StageHandoffPolicy(usePreviousCheckpoint: true, reanchorReference: false, resetPlasticMemory: false, saveFinalCheckpoint: true)
                 )
             ]
         )

@@ -84,8 +84,8 @@ extension GeometryBuilderView {
                     drawMicrostructureOverlay(ctx: &ctx, toScreen: toScreen, originX: originX, originY: originY, boxW: boxW, boxH: boxH)
                 }
                 
-                // 5. Boundary Condition Velocity Arrows on Driven Edges (suppressed in Full 2D Periodic Dislocations mode)
-                if showBCArrows && (config.isEffectivePeriodicPBC || config.geometryConfig.microstructure.mode != .periodicDislocations) {
+                // 5. Boundary Condition Velocity Arrows on Driven Edges (suppressed in Periodic Microstructure modes)
+                if showBCArrows && (config.isEffectivePeriodicPBC || !config.geometryConfig.microstructure.isPeriodic) {
                     drawBoundaryArrows(ctx: &ctx, originX: originX, originY: originY, boxW: boxW, boxH: boxH)
                 }
                 
@@ -616,7 +616,7 @@ extension GeometryBuilderView {
             let pt = toScreen(xHat, yHat)
             let rect = CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)
             let baseColor: Color
-            if micro.mode == .bicrystal || micro.mode == .voronoi {
+            if micro.mode == .bicrystal || micro.mode == .voronoi || micro.mode == .subgrainNetwork {
                 let gid = micro.grainAt(xHat: xHat, yHat: yHat, aspect: physicalAspect).0
                 baseColor = grainPaletteColor(gid).opacity(0.90)
             } else {
@@ -1369,6 +1369,48 @@ extension GeometryBuilderView {
                     }
                 }
             }
+        case .subgrainNetwork:
+            let fx = min(0.45, max(0.06, micro.subgrain_frame_frac_x))
+            let fy = min(0.45, max(0.06, micro.subgrain_frame_frac_y))
+            let x0 = 0.5 * fx, x1 = 1.0 - 0.5 * fx
+            let y0 = 0.5 * fy, y1 = 1.0 - 0.5 * fy
+            let thCSL = isTri ? 13.9 : 11.31
+            let th1 = micro.subgrain_with_hagb ? -thCSL : thCSL
+            let th2 = thCSL
+            let nxH = max(1, micro.subgrain_hex_nx)
+            let nyH = max(1, micro.subgrain_hex_ny)
+            let dxC = (x1 - x0) / Double(nxH)
+            let dyC = (y1 - y0) / Double(nyH)
+            var centers: [(Double, Double)] = []
+            for r in 0..<nyH {
+                let cy = y0 + (Double(r) + 0.5) * dyC
+                let stagger = (nyH > 1 && nxH > 1) ? ((r % 2 == 1) ? 0.20 * dxC : -0.20 * dxC) : 0.0
+                for c in 0..<nxH {
+                    centers.append((x0 + (Double(c) + 0.5) * dxC + stagger, cy))
+                }
+            }
+            appendGrainLattice(gid: 0, thetaDeg: th1, originXHat: 0.5, originYHat: 0.5) { x, _ in
+                x < x0 || x >= x1
+            }
+            appendGrainLattice(gid: 1, thetaDeg: th2, originXHat: 0.5, originYHat: 0.5) { x, y in
+                x >= x0 && x < x1 && (y < y0 || y >= y1)
+            }
+            for s in 0..<centers.count {
+                let (cx, cy) = centers[s]
+                let thOff = Double((s * 7 + micro.random_seed) % 11 - 5) / 5.0 * micro.subgrain_misorientation_deg
+                appendGrainLattice(gid: 2 + s, thetaDeg: th2 + thOff, originXHat: cx, originYHat: cy) { x, y in
+                    guard x >= x0 && x < x1 && y >= y0 && y < y1 else { return false }
+                    var best = 0
+                    var bestD2 = Double.infinity
+                    for k in 0..<centers.count {
+                        let ddx = (x - centers[k].0) * Lx
+                        let ddy = (y - centers[k].1) * Ly
+                        let d2 = ddx * ddx + ddy * ddy
+                        if d2 < bestD2 { bestD2 = d2; best = k }
+                    }
+                    return best == s
+                }
+            }
         case .periodicDislocations:
             let ny = config.ny
             let nx = config.nx
@@ -1433,7 +1475,7 @@ extension GeometryBuilderView {
 
         // Apply live Seam Overlap Filter using fast 2D spatial grid (O(N) on UI thread)
         var filteredSites = rawSites
-        if (micro.mode == .bicrystal || micro.mode == .voronoi) && filteredSites.count > 1 {
+        if (micro.mode == .bicrystal || micro.mode == .voronoi || micro.mode == .subgrainNetwork) && filteredSites.count > 1 {
             let dMinPhys = max(0.15, min(0.98, micro.min_seam_distance_a0)) * aCanvas
             let dMinSq = dMinPhys * dMinPhys
             let dSameSafeSq = pow(min(dMinPhys, 0.68 * aCanvas), 2)
@@ -1442,7 +1484,7 @@ extension GeometryBuilderView {
 
             let cellH = max(1e-3, 2.5 * aCanvas)
             // Periodic Voronoi: wrapping hash grid + nearest-image separations (mirrors the C++ seam filter)
-            let periodicSeams = micro.isPeriodicVoronoi
+            let periodicSeams = micro.isPeriodicVoronoi || micro.mode == .subgrainNetwork
             let gNx = periodicSeams ? max(1, Int(floor(Lx / cellH))) : max(1, Int(ceil(Lx / cellH)) + 3)
             let gNy = periodicSeams ? max(1, Int(floor(Ly / cellH))) : max(1, Int(ceil(Ly / cellH)) + 3)
             let invCellX = periodicSeams ? Double(gNx) / Lx : 1.0 / cellH
@@ -1855,6 +1897,56 @@ extension GeometryBuilderView {
                     at: labelPt
                 )
             }
+        } else if micro.mode == .subgrainNetwork {
+            let fx = min(0.45, max(0.06, micro.subgrain_frame_frac_x))
+            let fy = min(0.45, max(0.06, micro.subgrain_frame_frac_y))
+            let x0 = 0.5 * fx, x1 = 1.0 - 0.5 * fx
+            let y0 = 0.5 * fy, y1 = 1.0 - 0.5 * fy
+            let pTL = toScreen(x0, y1)
+            let pBR = toScreen(x1, y0)
+            let winRect = CGRect(x: min(pTL.x, pBR.x), y: min(pTL.y, pBR.y),
+                                 width: abs(pBR.x - pTL.x), height: abs(pBR.y - pTL.y))
+            let frameColor = micro.subgrain_with_hagb
+                ? Color(red: 1.0, green: 0.60, blue: 0.25)
+                : Color(red: 0.31, green: 0.85, blue: 0.78)
+            ctx.stroke(Path(winRect), with: .color(frameColor), style: StrokeStyle(lineWidth: 2.2, dash: [6, 4]))
+
+            let nxH = max(1, micro.subgrain_hex_nx)
+            let nyH = max(1, micro.subgrain_hex_ny)
+            let dxC = (x1 - x0) / Double(nxH)
+            let dyC = (y1 - y0) / Double(nyH)
+            for r in 0..<nyH {
+                let cy = y0 + (Double(r) + 0.5) * dyC
+                let stagger = (nyH > 1 && nxH > 1) ? ((r % 2 == 1) ? 0.20 * dxC : -0.20 * dxC) : 0.0
+                for c in 0..<nxH {
+                    let sPt = toScreen(x0 + (Double(c) + 0.5) * dxC + stagger, cy)
+                    let dotR = CGRect(x: sPt.x - 4, y: sPt.y - 4, width: 8, height: 8)
+                    ctx.fill(Path(ellipseIn: dotR), with: .color(grainPaletteColor(2 + r * nxH + c)))
+                    ctx.stroke(Path(ellipseIn: dotR), with: .color(BlueHour.abyss), lineWidth: 1.0)
+                }
+            }
+            let badgeText = "CSL Subgrains \(nxH)×\(nyH) · \(micro.subgrain_with_hagb ? "Σ13 HAGB" : "LAGB-only")"
+            let pillPt = CGPoint(x: winRect.midX, y: max(18, winRect.minY + 14))
+            let pillW: CGFloat = CGFloat(badgeText.count) * 6.4 + 18
+            let pillRect = CGRect(x: pillPt.x - pillW * 0.5, y: pillPt.y - 9, width: pillW, height: 18)
+            ctx.fill(Path(roundedRect: pillRect, cornerRadius: 5), with: .color(BlueHour.abyss.opacity(0.88)))
+            ctx.stroke(Path(roundedRect: pillRect, cornerRadius: 5), with: .color(frameColor.opacity(0.8)), lineWidth: 1.0)
+            ctx.draw(
+                Text(badgeText)
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(frameColor),
+                at: pillPt
+            )
+            let frameLabel = micro.subgrain_with_hagb ? "G1 Frame (HAGB)" : "G1 Frame (LAGB)"
+            let fPt = CGPoint(x: max(56, originX + CGFloat(0.25 * fx) * boxW), y: originY + boxH * 0.5)
+            let fRect = CGRect(x: fPt.x - 50, y: fPt.y - 9, width: 100, height: 18)
+            ctx.fill(Path(roundedRect: fRect, cornerRadius: 4), with: .color(BlueHour.abyss.opacity(0.85)))
+            ctx.draw(
+                Text(frameLabel)
+                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(frameColor),
+                at: fPt
+            )
         } else if micro.mode == .periodicDislocations {
             let ny = max(4, config.ny)
             let h_y_norm = 1.0 / Double(ny - 1)

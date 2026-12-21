@@ -375,7 +375,8 @@ public class SimulationConfig: ObservableObject {
         let latTag = latticeSymmetry == .triangular ? "_tri" : ""
         let isPeriodicDislocs = (geometryConfig.enabled && geometryConfig.microstructure.mode == .periodicDislocations)
         let isPeriodicVoronoi = (geometryConfig.enabled && geometryConfig.microstructure.isPeriodicVoronoi)
-        let bcTag = (mode != .shift && mode != .volterra && boundaryCondition == .fixed && !isPeriodicDislocs && !isPeriodicVoronoi) ? "_fixed" : ""
+        let isSubgrainNet = (geometryConfig.enabled && geometryConfig.microstructure.mode == .subgrainNetwork)
+        let bcTag = (mode != .shift && mode != .volterra && boundaryCondition == .fixed && !isPeriodicDislocs && !isPeriodicVoronoi && !isSubgrainNet) ? "_fixed" : ""
         let potTag = potentialMode == .zanzotto ? "" : "_pot\(potentialMode.rawValue)"
         let triRefTag = usesTriangularReference ? "_triref" : ""
         let rotTag = useRotation ? ((boundaryCondition == .fixed || geometryConfig.enabled || mode == .volterra || mode == .shift) ? String(format: "_rot%.1f", rotationAngle) : "_csl\(cslM)_\(cslN)_K\(cslKx)x\(cslKy)") : ""
@@ -384,7 +385,7 @@ public class SimulationConfig: ObservableObject {
             ? "_load_\(cylinderLoadMode.rawValue)\(cylinderLoadEnd < 0 ? "_rev" : "")" : ""
         let dipoleTag = (mode == .volterra && dipoleEnabled) ? "_dipole\(dipoleDx)x\(dipoleDy)" : ""
         let coreShiftTag = (mode == .volterra && cylinderCoreShiftB != 0) ? String(format: "_shift%g", cylinderCoreShiftB) : ""
-        let geomTag = (mode != .volterra && mode != .shift && geometryConfig.enabled) ? (isPeriodicDislocs ? "_pbc_dislocs_\(2 * geometryConfig.microstructure.dislocation_pair_count)D" : (isPeriodicVoronoi ? "_pbc_voronoi_\(geometryConfig.microstructure.seeds.count)G" : "_\(geometryConfig.preset_name)")) : ""
+        let geomTag = (mode != .volterra && mode != .shift && geometryConfig.enabled) ? (isPeriodicDislocs ? "_pbc_dislocs_\(2 * geometryConfig.microstructure.dislocation_pair_count)D" : (isPeriodicVoronoi ? "_pbc_voronoi_\(geometryConfig.microstructure.seeds.count)G" : (isSubgrainNet ? "_subgrain_\(geometryConfig.microstructure.subgrain_with_hagb ? "hagb" : "lagb")" : "_\(geometryConfig.preset_name)"))) : ""
         if mode == .shift {
             let pertTag = shiftPerturbMesh ? "_pert" : ""
             return String(format: "run_shift_%dx%d_amp%g_du%g_%@%@%@%@%@%@", nx, ny, shiftAmplitude, abs(shiftStepSize), remeshTag, pertTag, latTag, potTag, triRefTag, rotTag)
@@ -853,7 +854,7 @@ public extension SimulationConfig {
             let wasNegShear = (activeMechanicalLoading == .simpleShearNeg)
             boundaryCondition = .periodic
             geometryConfig.indenter.enabled = false
-            if geometryConfig.microstructure.mode == .periodicDislocations || geometryConfig.microstructure.mode == .voronoi {
+            if geometryConfig.microstructure.mode == .periodicDislocations || geometryConfig.microstructure.mode == .voronoi || geometryConfig.microstructure.mode == .subgrainNetwork {
                 geometryConfig.enabled = true
                 geometryConfig.microstructure.enforce_periodic_bc = true
                 if geometryConfig.microstructure.mode == .voronoi {
@@ -969,7 +970,7 @@ public extension SimulationConfig {
             mode = .positive
             boundaryCondition = .fixed
             geometryConfig.microstructure.voronoi_periodic = false
-            if geometryConfig.microstructure.mode == .periodicDislocations {
+            if geometryConfig.microstructure.mode == .periodicDislocations || geometryConfig.microstructure.mode == .subgrainNetwork {
                 geometryConfig.microstructure.mode = .bicrystal
             }
             geometryConfig.enabled = true

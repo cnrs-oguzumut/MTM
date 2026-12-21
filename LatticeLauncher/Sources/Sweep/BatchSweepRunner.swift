@@ -386,6 +386,9 @@ public final class BatchSweepRunner: ObservableObject {
         var totalAvalanches = 0
         var maxDrop: Double? = nil
         var minLambda: Double? = nil
+        var lastDislocations: Int? = nil
+        var lastMeanAbsMisorient: Double? = nil
+        var lastDisorderFrac: Double? = nil
 
         var checkpointsToCleanup: [String] = []
         defer {
@@ -445,6 +448,14 @@ public final class BatchSweepRunner: ObservableObject {
                 if let y = yieldStr { lastYield = lastYield ?? y }
                 lastFinalStress = rows.last?.postStress
                 lastFinalEnergy = rows.last?.postEnergy
+            } else {
+                let langPath = stageJob.workingDirectory.appendingPathComponent("langevin_log.csv").path
+                if let lastL = LangevinLogCSVParser.parse(fileAt: langPath).last {
+                    lastFinalEnergy = lastL.energyQuenched
+                    lastDislocations = lastL.dislocations
+                    lastMeanAbsMisorient = lastL.meanAbsMisorientDeg
+                    lastDisorderFrac = lastL.disorderFrac
+                }
             }
             if let lam = EnergyStressCSVParser.readMinLambda(inDirectory: stageJob.workingDirectory.path) {
                 minLambda = min(minLambda ?? lam, lam)
@@ -464,6 +475,9 @@ public final class BatchSweepRunner: ObservableObject {
             avalancheCount: totalAvalanches,
             maxStressDrop: maxDrop,
             minLambda: minLambda,
+            finalDislocations: lastDislocations,
+            finalMeanAbsMisorientDeg: lastMeanAbsMisorient,
+            finalDisorderFrac: lastDisorderFrac,
             relativeDirectory: job.relativeFolderName
         )
     }
@@ -522,24 +536,28 @@ public final class BatchSweepRunner: ObservableObject {
     }
 
     private func buildSummaryCSVString() -> String {
+        let posix = Locale(identifier: "en_US_POSIX")
         let paramKeys = activeParameterKeys.map(\.stableKey)
         var header = ["run_id", "status", "duration_s"]
         header.append(contentsOf: paramKeys)
-        header.append(contentsOf: ["peak_stress", "yield_strain", "final_stress", "final_energy", "avalanches", "max_stress_drop", "min_lambda", "error"])
+        header.append(contentsOf: ["peak_stress", "yield_strain", "final_stress", "final_energy", "avalanches", "max_stress_drop", "min_lambda", "final_dislocations", "final_mean_abs_misorient_deg", "final_disorder_frac", "error"])
         var lines = [header.joined(separator: ",")]
         lines.reserveCapacity(summaries.count + 1)
         for s in summaries {
-            var cols = [s.runID, s.status.rawValue, String(format: "%.3f", s.durationSec)]
+            var cols = [s.runID, s.status.rawValue, String(format: "%.3f", locale: posix, s.durationSec)]
             for k in paramKeys {
-                cols.append(s.parameters[k].map { String(format: "%.6g", $0) } ?? "")
+                cols.append(s.parameters[k].map { String(format: "%.6g", locale: posix, $0) } ?? "")
             }
-            cols.append(s.peakStress.map { String(format: "%.6g", $0) } ?? "")
-            cols.append(s.yieldStrain.map { String(format: "%.6g", $0) } ?? "")
-            cols.append(s.finalStress.map { String(format: "%.6g", $0) } ?? "")
-            cols.append(s.finalEnergy.map { String(format: "%.6g", $0) } ?? "")
+            cols.append(s.peakStress.map { String(format: "%.6g", locale: posix, $0) } ?? "")
+            cols.append(s.yieldStrain.map { String(format: "%.6g", locale: posix, $0) } ?? "")
+            cols.append(s.finalStress.map { String(format: "%.6g", locale: posix, $0) } ?? "")
+            cols.append(s.finalEnergy.map { String(format: "%.6g", locale: posix, $0) } ?? "")
             cols.append("\(s.avalancheCount)")
-            cols.append(s.maxStressDrop.map { String(format: "%.6g", $0) } ?? "")
-            cols.append(s.minLambda.map { String(format: "%.6g", $0) } ?? "")
+            cols.append(s.maxStressDrop.map { String(format: "%.6g", locale: posix, $0) } ?? "")
+            cols.append(s.minLambda.map { String(format: "%.6g", locale: posix, $0) } ?? "")
+            cols.append(s.finalDislocations.map { "\($0)" } ?? "")
+            cols.append(s.finalMeanAbsMisorientDeg.map { String(format: "%.6g", locale: posix, $0) } ?? "")
+            cols.append(s.finalDisorderFrac.map { String(format: "%.6g", locale: posix, $0) } ?? "")
             cols.append((s.errorMessage ?? "").replacingOccurrences(of: ",", with: ";"))
             lines.append(cols.joined(separator: ","))
         }

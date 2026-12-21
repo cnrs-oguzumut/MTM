@@ -428,6 +428,7 @@ public enum MicrostructureModeModel: String, CaseIterable, Codable, Identifiable
     case bicrystal = "bicrystal"
     case voronoi = "voronoi_polycrystal"
     case periodicDislocations = "periodic_dislocations"
+    case subgrainNetwork = "subgrain_network"
     
     public var id: String { rawValue }
     public var displayName: String {
@@ -436,6 +437,7 @@ public enum MicrostructureModeModel: String, CaseIterable, Codable, Identifiable
         case .bicrystal: return "Bicrystal (Planar GB)"
         case .voronoi: return "2D Voronoi Polycrystal"
         case .periodicDislocations: return "Periodic Dislocations (2M Glide Planes)"
+        case .subgrainNetwork: return "CSL Subgrain Network (HAGB / LAGB)"
         }
     }
     public var shortBadge: String {
@@ -444,6 +446,7 @@ public enum MicrostructureModeModel: String, CaseIterable, Codable, Identifiable
         case .bicrystal: return "BICRYSTAL"
         case .voronoi: return "VORONOI"
         case .periodicDislocations: return "DISLOC (2M)"
+        case .subgrainNetwork: return "SUBGRAIN"
         }
     }
 }
@@ -627,6 +630,19 @@ public struct MicrostructureConfigModel: Codable, Equatable {
     public var bound_strip_excess: Bool = true
     public var enforce_periodic_bc: Bool = true
     public var dislocations: [SeededDislocationModel] = []
+
+    // Hallberg et al. (2026) Fig. 1a/1b CSL Subgrain Network parameters
+    public var subgrain_with_hagb: Bool = true
+    public var subgrain_csl_m: Int = 0
+    public var subgrain_csl_n: Int = 0
+    public var subgrain_frame_frac_x: Double = 0.14
+    public var subgrain_frame_frac_y: Double = 0.14
+    public var subgrain_hex_nx: Int = 3
+    public var subgrain_hex_ny: Int = 3
+    public var subgrain_misorientation_deg: Double = 2.5
+    public var subgrain_interior_patches: Int = 6
+    public var subgrain_patch_radius_a0: Double = 3.0
+    public var subgrain_patch_angle_deg: Double = 2.5
     
     enum CodingKeys: String, CodingKey {
         case mode
@@ -662,6 +678,17 @@ public struct MicrostructureConfigModel: Codable, Equatable {
         case bound_strip_excess
         case enforce_periodic_bc
         case dislocations
+        case subgrain_with_hagb
+        case subgrain_csl_m
+        case subgrain_csl_n
+        case subgrain_frame_frac_x
+        case subgrain_frame_frac_y
+        case subgrain_hex_nx
+        case subgrain_hex_ny
+        case subgrain_misorientation_deg
+        case subgrain_interior_patches
+        case subgrain_patch_radius_a0
+        case subgrain_patch_angle_deg
     }
     
     public init() {
@@ -712,11 +739,22 @@ public struct MicrostructureConfigModel: Codable, Equatable {
         } else {
             self.regeneratePeriodicDislocations()
         }
+        self.subgrain_with_hagb = try c.decodeIfPresent(Bool.self, forKey: .subgrain_with_hagb) ?? true
+        self.subgrain_csl_m = try c.decodeIfPresent(Int.self, forKey: .subgrain_csl_m) ?? 0
+        self.subgrain_csl_n = try c.decodeIfPresent(Int.self, forKey: .subgrain_csl_n) ?? 0
+        self.subgrain_frame_frac_x = try c.decodeIfPresent(Double.self, forKey: .subgrain_frame_frac_x) ?? 0.14
+        self.subgrain_frame_frac_y = try c.decodeIfPresent(Double.self, forKey: .subgrain_frame_frac_y) ?? 0.14
+        self.subgrain_hex_nx = try c.decodeIfPresent(Int.self, forKey: .subgrain_hex_nx) ?? 3
+        self.subgrain_hex_ny = try c.decodeIfPresent(Int.self, forKey: .subgrain_hex_ny) ?? 3
+        self.subgrain_misorientation_deg = try c.decodeIfPresent(Double.self, forKey: .subgrain_misorientation_deg) ?? 2.5
+        self.subgrain_interior_patches = try c.decodeIfPresent(Int.self, forKey: .subgrain_interior_patches) ?? 6
+        self.subgrain_patch_radius_a0 = try c.decodeIfPresent(Double.self, forKey: .subgrain_patch_radius_a0) ?? 3.0
+        self.subgrain_patch_angle_deg = try c.decodeIfPresent(Double.self, forKey: .subgrain_patch_angle_deg) ?? 2.5
     }
     
     /// True when the solver runs this microstructure on the T² torus (mirrors C++ isPeriodicMicrostructure)
     public var isPeriodic: Bool {
-        mode == .periodicDislocations || isPeriodicVoronoi
+        mode == .periodicDislocations || isPeriodicVoronoi || mode == .subgrainNetwork
     }
 
     public var isPeriodicVoronoi: Bool {
@@ -725,7 +763,7 @@ public struct MicrostructureConfigModel: Codable, Equatable {
 
     /// Leave any periodic microstructure (finite-specimen loading presets)
     public mutating func leavePeriodicMode() {
-        if mode == .periodicDislocations {
+        if mode == .periodicDislocations || mode == .subgrainNetwork {
             mode = .singleCrystal
         }
         voronoi_periodic = false
@@ -973,6 +1011,22 @@ public struct MicrostructureConfigModel: Codable, Equatable {
         switch mode {
         case .singleCrystal, .periodicDislocations:
             return (0, fallbackTheta)
+        case .subgrainNetwork:
+            let fx = min(0.45, max(0.06, subgrain_frame_frac_x))
+            let fy = min(0.45, max(0.06, subgrain_frame_frac_y))
+            let x0 = 0.5 * fx, x1 = 1.0 - 0.5 * fx
+            let y0 = 0.5 * fy, y1 = 1.0 - 0.5 * fy
+            if xHat < x0 || xHat >= x1 {
+                return (0, subgrain_with_hagb ? -13.9 : 13.9)
+            }
+            if yHat < y0 || yHat >= y1 {
+                return (1, 13.9)
+            }
+            let nxH = max(1, subgrain_hex_nx)
+            let nyH = max(1, subgrain_hex_ny)
+            let col = min(nxH - 1, max(0, Int(((xHat - x0) / max(1e-6, x1 - x0)) * Double(nxH))))
+            let row = min(nyH - 1, max(0, Int(((yHat - y0) / max(1e-6, y1 - y0)) * Double(nyH))))
+            return (2 + row * nxH + col, 13.9)
         case .bicrystal:
             let phi = gb_angle_deg * .pi / 180.0
             let nx = cos(phi)

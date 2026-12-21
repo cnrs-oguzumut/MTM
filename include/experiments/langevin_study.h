@@ -22,6 +22,7 @@ struct LangevinStudyConfig {
   int save_vtk_every = 500;
   bool quench_snapshots = true;
   bool compact_output = false;
+  bool save_final_checkpoint = true;
   LangevinOptions langevin{};
 };
 

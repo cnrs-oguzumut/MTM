@@ -244,10 +244,11 @@ public struct BatchAnalyticsCharts: View {
                 .foregroundColor(AppTheme.textSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            let posix = Locale(identifier: "en_US_POSIX")
             Chart(cells) { cell in
                 RectangleMark(
-                    x: .value(xk, String(format: "%.3g", cell.x)),
-                    y: .value(yk, String(format: "%.3g", cell.y))
+                    x: .value(xk, String(format: "%.3g", locale: posix, cell.x)),
+                    y: .value(yk, String(format: "%.3g", locale: posix, cell.y))
                 )
                 .foregroundStyle(by: .value(metric.rawValue, cell.value))
             }
@@ -273,32 +274,46 @@ public struct BatchAnalyticsCharts: View {
             }
             return Array(completed.prefix(6))
         }()
+        let useDislocY = (metric == .finalDislocations)
+        var anyLangevin = false
         let overlayPts: [OverlayPoint] = targets.flatMap { run -> [OverlayPoint] in
             let runDir = (batchDirectory as NSString).appendingPathComponent(run.relativeDirectory)
             guard let subs = try? FileManager.default.contentsOfDirectory(atPath: runDir) else { return [] }
             let stageDir = subs.filter { $0.hasPrefix("stage_") }.sorted().last.map { (runDir as NSString).appendingPathComponent($0) } ?? runDir
             let rows = EnergyStressCSVParser.parse(fileAt: (stageDir as NSString).appendingPathComponent("energy_stress_log.csv"))
-            return rows.map { r in
-                OverlayPoint(id: "\(run.runID)-\(r.iteration)", runID: run.runID, alpha: r.alpha, stress: r.postStress)
+            if !rows.isEmpty {
+                return rows.map { r in
+                    OverlayPoint(id: "\(run.runID)-\(r.iteration)", runID: run.runID, alpha: r.alpha, stress: r.postStress)
+                }
             }
+            let langRows = LangevinLogCSVParser.parse(fileAt: (stageDir as NSString).appendingPathComponent("langevin_log.csv"))
+            if !langRows.isEmpty {
+                anyLangevin = true
+                return langRows.map { r in
+                    OverlayPoint(id: "\(run.runID)-L\(r.step)", runID: run.runID, alpha: r.tau, stress: useDislocY ? Double(r.dislocations) : r.energyQuenched)
+                }
+            }
+            return []
         }
 
         if overlayPts.isEmpty {
-            Text("Select up to 12 completed runs in the table to overlay their stress–strain curves.")
+            Text("Select up to 12 completed runs in the table to overlay their curves.")
                 .foregroundColor(AppTheme.textSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            let xLbl = anyLangevin ? "Langevin Time τ" : "Strain / Load α"
+            let yLbl = anyLangevin ? (useDislocY ? "Dislocations N_d" : "Quenched Energy E_q") : "Stress σ"
             Chart(overlayPts) { pt in
                 LineMark(
-                    x: .value("α", pt.alpha),
-                    y: .value("σ", pt.stress),
+                    x: .value(xLbl, pt.alpha),
+                    y: .value(yLbl, pt.stress),
                     series: .value("Run", pt.runID)
                 )
                 .foregroundStyle(by: .value("Run", pt.runID))
                 .lineStyle(StrokeStyle(lineWidth: 1.5))
             }
-            .chartXAxisLabel("Strain / Load α")
-            .chartYAxisLabel("Stress σ")
+            .chartXAxisLabel(xLbl)
+            .chartYAxisLabel(yLbl)
         }
     }
 }

@@ -357,6 +357,10 @@ bool parse_cli_options(int argc, char** argv, CLIOptions& opts, std::string& err
         opts.langevin_options.full_remesh_every = std::stoi(arg.substr(29));
       } else if (arg.rfind("--langevin-log-every=", 0) == 0) {
         opts.langevin_log_every = std::stoi(arg.substr(21));
+      } else if (arg.rfind("--langevin-vtk-every=", 0) == 0) {
+        opts.langevin_vtk_every = std::stoi(arg.substr(21));
+      } else if (arg.rfind("--seed=", 0) == 0) {
+        opts.seed = static_cast<unsigned int>(std::stoul(arg.substr(7)));
       } else if (arg.rfind("--langevin-quench-vtk=", 0) == 0) {
         opts.langevin_quench_vtk = std::stoi(arg.substr(22)) != 0;
       } else if (arg.rfind("--langevin-pre-relax=", 0) == 0) {
@@ -406,7 +410,8 @@ bool parse_cli_options(int argc, char** argv, CLIOptions& opts, std::string& err
       opts.nx = std::atoi(argv[1]);
       opts.ny = std::atoi(argv[2]);
     }
-    if (argc >= 4 && argv[3][0] != '-' && opts.mode != "volterra" && opts.mode != "shift") {
+    if (argc >= 4 && argv[3][0] != '-' && opts.mode != "volterra" && opts.mode != "shift" &&
+        opts.mode != "langevin" && opts.mode != "anneal") {
       opts.mode = argv[3];
     }
     if (argc >= 5 && argv[4][0] != '-') {

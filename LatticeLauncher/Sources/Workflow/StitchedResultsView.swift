@@ -13,10 +13,21 @@ public enum StitchedSubTab: String, CaseIterable, Identifiable {
 public enum StitchedMetric: String, CaseIterable, Identifiable {
     case stress = "Stress σ"
     case energy = "Energy E"
+    case thermal = "Thermal"
     case eigenvalue = "λ_min"
     case rotation = "ω(α)"
     case dislocationCore = "Core E/σ"
     case gbEnergy = "γ_GB(Δθ)"
+    public var id: String { rawValue }
+}
+
+public enum ThermalMetricType: String, CaseIterable, Identifiable {
+    case energyQuenched = "Quenched Energy E_q"
+    case dislocations = "Dislocations N_d"
+    case meanMisorientation = "Mean |Δθ| (°)"
+    case disorderFrac = "Disorder Fraction"
+    case minDetF = "Min det(F)"
+    case flips = "Edge Flips"
     public var id: String { rawValue }
 }
 
@@ -51,6 +62,8 @@ public struct StitchedResultsView: View {
     @State private var subTab: StitchedSubTab = .synced
     @State private var metric: StitchedMetric = .stress
     @State private var stressComponent: StressComponentType = .primary
+    @State private var thermalComponent: ThermalMetricType = .energyQuenched
+    @State private var showLiveThermalEnergy: Bool = true
     @State private var showElasticEnergy: Bool = false
     @State private var showBoxEigenvalue: Bool = false
     @State private var showLambda2: Bool = true
@@ -109,8 +122,21 @@ public struct StitchedResultsView: View {
         }
     }
 
+    private var hasThermalOrData: Bool {
+        runner.stitchedPoints.contains(where: \.isLangevin) || scheme.stages.contains {
+            if case .thermalAnneal = $0.kind { return true }
+            return false
+        }
+    }
+
+    private var allPointsLangevin: Bool {
+        !runner.stitchedPoints.isEmpty && runner.stitchedPoints.allSatisfy(\.isLangevin)
+    }
+
     private var visibleMetrics: [StitchedMetric] {
-        var list: [StitchedMetric] = [.stress, .energy, .eigenvalue, .rotation]
+        var list: [StitchedMetric] = [.stress, .energy]
+        if hasThermalOrData || metric == .thermal { list.append(.thermal) }
+        list.append(contentsOf: [.eigenvalue, .rotation])
         if hasVolterraOrProfile || metric == .dislocationCore { list.append(.dislocationCore) }
         if hasGBSweepOrData || metric == .gbEnergy { list.append(.gbEnergy) }
         return list
@@ -128,11 +154,21 @@ public struct StitchedResultsView: View {
     }
 
     private var totalRemeshCount: Int {
-        runner.stitchedPoints.filter { $0.localIteration > 0 && $0.shouldRemesh }.count
+        runner.stitchedPoints.filter {
+            guard $0.localIteration > 0 && $0.shouldRemesh else { return false }
+            if metric == .thermal { return $0.isLangevin }
+            if metric == .stress { return !$0.isLangevin }
+            return true
+        }.count
     }
 
     private var remeshEvents: [StitchedCurvePoint] {
-        let events = runner.stitchedPoints.filter { $0.localIteration > 0 && $0.shouldRemesh }
+        let events = runner.stitchedPoints.filter {
+            guard $0.localIteration > 0 && $0.shouldRemesh else { return false }
+            if metric == .thermal { return $0.isLangevin }
+            if metric == .stress { return !$0.isLangevin }
+            return true
+        }
         guard events.count > 400 else { return events }
         let stride = max(1, events.count / 300)
         return Swift.stride(from: 0, to: events.count, by: stride).map { events[$0] }
@@ -189,6 +225,9 @@ public struct StitchedResultsView: View {
             case .volterraPeierls(let c) where c.loadMode != .none:
                 lo = min(lo ?? min(c.alphaStart, c.alphaEnd), min(c.alphaStart, c.alphaEnd))
                 hi = max(hi ?? max(c.alphaStart, c.alphaEnd), max(c.alphaStart, c.alphaEnd))
+            case .thermalAnneal(let c):
+                lo = min(lo ?? 0.0, 0.0)
+                hi = max(hi ?? c.estimatedTau, c.estimatedTau)
             default:
                 break
             }
@@ -260,6 +299,16 @@ public struct StitchedResultsView: View {
         .background(AppTheme.canvasBackground)
         .onChange(of: xAxis) { _, _ in xZoomRange = nil }
         .onChange(of: metric) { _, _ in xZoomRange = nil }
+        .onChange(of: runner.stitchedPoints.count) { _, _ in
+            if allPointsLangevin && metric == .stress {
+                metric = .thermal
+            }
+        }
+        .onChange(of: hasThermalOrData) { _, hasThermal in
+            if !hasThermal && metric == .thermal {
+                metric = .stress
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .focusWorkflowResultsTab)) { note in
             let kind = note.object as? String ?? "snapshots"
             if kind == "openVTK" {
@@ -299,7 +348,7 @@ public struct StitchedResultsView: View {
                     .disabled(runner.crossStageVTKFrames.isEmpty)
                     .help("Play saved configurations synchronized with the curve playhead")
 
-                    if metric == .stress || metric == .energy {
+                    if metric == .stress || metric == .energy || metric == .thermal {
                         Button {
                             showRemeshEvents.toggle()
                         } label: {
@@ -307,7 +356,7 @@ public struct StitchedResultsView: View {
                                 Circle()
                                     .fill(showRemeshEvents ? Color.white : Color.red)
                                     .frame(width: 6, height: 6)
-                                Text("Remesh (\(totalRemeshCount))")
+                                Text(metric == .thermal ? "Flips (\(totalRemeshCount))" : "Remesh (\(totalRemeshCount))")
                                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                             }
                             .padding(.horizontal, 8)
@@ -354,6 +403,32 @@ public struct StitchedResultsView: View {
                         .menuStyle(.borderedButton)
                         .controlSize(.small)
                         .fixedSize()
+                    } else if metric == .thermal {
+                        Menu {
+                            ForEach(ThermalMetricType.allCases) { comp in
+                                Button {
+                                    thermalComponent = comp
+                                } label: {
+                                    if thermalComponent == comp {
+                                        Label(comp.rawValue, systemImage: "checkmark")
+                                    } else {
+                                        Text(comp.rawValue)
+                                    }
+                                }
+                            }
+                        } label: {
+                            Text(thermalComponent.rawValue)
+                                .font(.system(size: 10, weight: .medium))
+                        }
+                        .menuStyle(.borderedButton)
+                        .controlSize(.small)
+                        .fixedSize()
+                        if thermalComponent == .energyQuenched {
+                            Toggle("Live E_live", isOn: $showLiveThermalEnergy)
+                                .toggleStyle(.checkbox)
+                                .controlSize(.small)
+                                .fixedSize()
+                        }
                     } else if metric == .energy && runner.stitchedPoints.contains(where: { $0.elasticEnergy != nil }) {
                         Toggle("Elastic E_el", isOn: $showElasticEnergy)
                             .toggleStyle(.checkbox)
@@ -380,7 +455,7 @@ public struct StitchedResultsView: View {
                         .fixedSize()
                     }
 
-                    if metric == .stress || metric == .energy || metric == .eigenvalue {
+                    if metric == .stress || metric == .energy || metric == .thermal || metric == .eigenvalue {
                         Picker("", selection: $xAxis) {
                             ForEach(visibleXAxes) { x in
                                 Text(x.rawValue).tag(x)
@@ -451,10 +526,11 @@ public struct StitchedResultsView: View {
                         if let active = activeCurvePoint {
                             HStack(spacing: 5) {
                                 Circle().fill(playheadColor).frame(width: 7, height: 7)
-                                if let fIdx = active.frameIndex {
-                                    Text("Frame \(fIdx + 1)/\(active.totalFrames) · α = \(fmtDec(active.point.alpha)) · σ = \(fmtDec(active.point.postStress)) · E = \(fmtCompact(active.point.postEnergy))")
+                                let prefix = active.frameIndex.map { "Frame \($0 + 1)/\(active.totalFrames) · " } ?? ""
+                                if active.point.isLangevin {
+                                    Text("\(prefix)τ = \(fmtDec(active.point.tau ?? active.point.alpha)) · E_q = \(fmtCompact(active.point.energyQuenched ?? active.point.postEnergy)) · N_d = \(active.point.dislocations ?? 0) · |Δθ| = \(fmtDec(active.point.meanAbsMisorientDeg ?? 0))° · Disord = \(fmtDec(active.point.disorderFrac ?? 0))")
                                 } else {
-                                    Text("α = \(fmtDec(active.point.alpha)) · σ = \(fmtDec(active.point.postStress)) · E = \(fmtCompact(active.point.postEnergy))")
+                                    Text("\(prefix)α = \(fmtDec(active.point.alpha)) · σ = \(fmtDec(active.point.postStress)) · E = \(fmtCompact(active.point.postEnergy))")
                                 }
                             }
                             .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -465,10 +541,16 @@ public struct StitchedResultsView: View {
                             .overlay(Capsule().strokeBorder(playheadColor.opacity(0.35), lineWidth: 0.8))
                             .fixedSize()
                         } else if let last = runner.stitchedPoints.last {
-                            Text("Step \(last.localIteration) · α = \(fmtDec(last.alpha)) · σ = \(fmtDec(last.postStress)) · Remeshed: \(totalRemeshCount)")
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundColor(AppTheme.textSecondary)
-                                .fixedSize()
+                            Group {
+                                if last.isLangevin {
+                                    Text("Step \(last.localIteration) · τ = \(fmtDec(last.tau ?? last.alpha)) · E_q = \(fmtCompact(last.energyQuenched ?? last.postEnergy)) · N_d = \(last.dislocations ?? 0) · |Δθ| = \(fmtDec(last.meanAbsMisorientDeg ?? 0))°")
+                                } else {
+                                    Text("Step \(last.localIteration) · α = \(fmtDec(last.alpha)) · σ = \(fmtDec(last.postStress)) · Remeshed: \(totalRemeshCount)")
+                                }
+                            }
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(AppTheme.textSecondary)
+                            .fixedSize()
                         }
 
                         if let minLam = runner.stitchedEigenPoints.map(\.point.lambdaMin).min() {
@@ -482,7 +564,7 @@ public struct StitchedResultsView: View {
 
                 Spacer(minLength: 4)
 
-                if metric == .stress || metric == .energy {
+                if metric == .stress || metric == .energy || metric == .thermal {
                     Picker("", selection: $dragMode) {
                         ForEach(ChartDragMode.allCases) { m in
                             Text(m.rawValue).tag(m)
@@ -509,7 +591,7 @@ public struct StitchedResultsView: View {
 
             // Active chart content
             switch metric {
-            case .stress, .energy:
+            case .stress, .energy, .thermal:
                 mainCurveChart(compact: compact)
             case .eigenvalue:
                 eigenChart(compact: compact)
@@ -659,15 +741,33 @@ public struct StitchedResultsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 let allPts = runner.stitchedPoints
-                let xDomain = computeXDomain(values: allPts.map { xValue($0) })
-                let visiblePts = allPts.filter { let x = xValue($0); return x >= xDomain.lowerBound && x <= xDomain.upperBound }
-                let yDomain = computeYDomain(values: (visiblePts.isEmpty ? allPts : visiblePts).map { yValue($0) })
-                let markers = savedSnapshotMarkers.filter { let x = xValue($0.point); return x >= xDomain.lowerBound && x <= xDomain.upperBound }
+                let rawChartPts = (metric == .thermal)
+                    ? allPts.filter(\.isLangevin)
+                    : ((metric == .stress) ? allPts.filter { !$0.isLangevin } : allPts)
+                let chartPts = rawChartPts.isEmpty ? allPts : rawChartPts
+                let xDomain = computeXDomain(values: chartPts.map { xValue($0) })
+                let visiblePts = chartPts.filter { let x = xValue($0); return x >= xDomain.lowerBound && x <= xDomain.upperBound }
+                let yValsBase = (visiblePts.isEmpty ? chartPts : visiblePts).map { yValue($0) }
+                let yValsLive = (metric == .thermal && thermalComponent == .energyQuenched && showLiveThermalEnergy)
+                    ? (visiblePts.isEmpty ? chartPts : visiblePts).compactMap(\.energyLive)
+                    : []
+                let yDomain = computeYDomain(values: yValsBase + yValsLive)
+                let markers = savedSnapshotMarkers.filter {
+                    if metric == .thermal && !$0.point.isLangevin { return false }
+                    if metric == .stress && $0.point.isLangevin { return false }
+                    let x = xValue($0.point)
+                    return x >= xDomain.lowerBound && x <= xDomain.upperBound
+                }
                 let active = activeCurvePoint
-                let visibleRemesh = remeshEvents.filter { let x = xValue($0); return x >= xDomain.lowerBound && x <= xDomain.upperBound }
+                let visibleRemesh = remeshEvents.filter {
+                    if metric == .thermal && !$0.isLangevin { return false }
+                    if metric == .stress && $0.isLangevin { return false }
+                    let x = xValue($0)
+                    return x >= xDomain.lowerBound && x <= xDomain.upperBound
+                }
 
                 Chart {
-                    ForEach(allPts) { pt in
+                    ForEach(chartPts) { pt in
                         LineMark(
                             x: .value(xAxisLabel, xValue(pt)),
                             y: .value(currentYLabel, yValue(pt)),
@@ -675,6 +775,21 @@ public struct StitchedResultsView: View {
                         )
                         .foregroundStyle(stagePalette[pt.stageIndex % stagePalette.count])
                         .lineStyle(StrokeStyle(lineWidth: 2.0))
+                    }
+
+                    // Live thermal energy overlay alongside quenched energy
+                    if metric == .thermal && thermalComponent == .energyQuenched && showLiveThermalEnergy {
+                        ForEach(chartPts) { pt in
+                            if let eLive = pt.energyLive {
+                                LineMark(
+                                    x: .value(xAxisLabel, xValue(pt)),
+                                    y: .value(currentYLabel, eLive),
+                                    series: .value("Stage", "Live E_live")
+                                )
+                                .foregroundStyle(Color.orange.opacity(0.72))
+                                .lineStyle(StrokeStyle(lineWidth: 1.3, dash: [4, 3]))
+                            }
+                        }
                     }
 
                     // Volterra before-remesh overlay
@@ -742,7 +857,7 @@ public struct StitchedResultsView: View {
                     }
 
                     // Active VTK playhead cursor & glowing dot
-                    if let active {
+                    if let active, (metric != .thermal || active.point.isLangevin) && (metric != .stress || !active.point.isLangevin) {
                         let ax = xValue(active.point)
                         let ay = yValue(active.point)
                         if ax >= xDomain.lowerBound && ax <= xDomain.upperBound {
@@ -1226,8 +1341,8 @@ public struct StitchedResultsView: View {
 
     private var xAxisLabel: String {
         switch xAxis {
-        case .signedAlpha: return "Loading Parameter α"
-        case .cumulativeAlpha: return "Cumulative Path Σ|Δα|"
+        case .signedAlpha: return allPointsLangevin ? "Langevin Time τ" : "Loading Parameter α"
+        case .cumulativeAlpha: return allPointsLangevin ? "Cumulative τ" : "Cumulative Path Σ|Δα|"
         case .effectiveStrain: return "Conjugate Strain ε"
         case .step: return "Global Step Index"
         }
@@ -1237,6 +1352,7 @@ public struct StitchedResultsView: View {
         switch metric {
         case .stress: return stressComponent.shortLabel
         case .energy: return showElasticEnergy ? "Elastic Energy E_el" : "Total Energy E"
+        case .thermal: return thermalComponent.rawValue
         case .eigenvalue: return showBoxEigenvalue ? "λ_box" : "λ_min(K)"
         case .rotation: return "Rotation ω (°)"
         case .dislocationCore: return "Core E / σ"
@@ -1266,6 +1382,15 @@ public struct StitchedResultsView: View {
         switch metric {
         case .stress: return pt.value(for: stressComponent)
         case .energy: return showElasticEnergy ? (pt.elasticEnergy ?? pt.postEnergy) : pt.postEnergy
+        case .thermal:
+            switch thermalComponent {
+            case .energyQuenched: return pt.energyQuenched ?? pt.postEnergy
+            case .dislocations: return Double(pt.dislocations ?? 0)
+            case .meanMisorientation: return pt.meanAbsMisorientDeg ?? 0.0
+            case .disorderFrac: return pt.disorderFrac ?? 0.0
+            case .minDetF: return pt.minDetF ?? 1.0
+            case .flips: return Double(pt.flips ?? 0)
+            }
         default: return pt.postStress
         }
     }

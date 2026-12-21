@@ -57,12 +57,12 @@ public enum SchemeCompiler {
                     args.append("--triangular-reference=1")
                 }
                 if spec.potentialMode == .zanzotto {
-                    args.append(String(format: "--beta=%.6f", spec.beta))
-                    args.append(String(format: "--K=%.6f", spec.bulkK))
+                    args.append("--beta=\(pf("%.6f", spec.beta))")
+                    args.append("--K=\(pf("%.6f", spec.bulkK))")
                 }
                 if spec.useRotation {
                     args.append("--use-rotation")
-                    args.append(String(format: "--rotation-angle=%.6f", spec.rotationAngle))
+                    args.append("--rotation-angle=\(pf("%.6f", spec.rotationAngle))")
                     if spec.isPeriodicBase {
                         args.append("--csl-m=\(spec.cslM)")
                         args.append("--csl-n=\(spec.cslN)")
@@ -72,13 +72,13 @@ public enum SchemeCompiler {
                 }
                 args.append("--precond=\(s.solverDefaults.preconditioner.rawValue)")
                 if s.solverDefaults.preconditioner != .none {
-                    args.append(String(format: "--precond-tol=%.3e", s.solverDefaults.gradTol))
+                    args.append("--precond-tol=\(pf("%.3e", s.solverDefaults.gradTol))")
                     args.append("--precond-refresh=\(s.solverDefaults.precondRefreshEvery)")
                     args.append("--precond-from-step=\(s.solverDefaults.precondFromStep)")
                 }
                 args.append("--eig-solver=\(s.solverDefaults.eigenSolver.rawValue)")
                 args.append("--checkpoint-interval=\(compact ? 0 : s.solverDefaults.checkpointInterval)")
-                args.append(String(format: "--stress-drop-threshold=%.4f", s.solverDefaults.stressDropThreshold))
+                args.append("--stress-drop-threshold=\(pf("%.4f", s.solverDefaults.stressDropThreshold))")
                 args.append("--save-final-checkpoint=\(stage.handoff.saveFinalCheckpoint ? 1 : 0)")
                 if compact {
                     args.append("--compact-output=1")
@@ -145,20 +145,28 @@ public enum SchemeCompiler {
                 }
                 if useNegMode {
                     args.append("--alpha-start=0")
-                    args.append(String(format: "--alpha-end=%.8f", abs(cfg.alphaEnd)))
-                    args.append(String(format: "--step-size=%.8f", magStep))
+                    args.append("--alpha-end=\(pf("%.8f", abs(cfg.alphaEnd)))")
+                    args.append("--step-size=\(pf("%.8f", magStep))")
                 } else {
-                    args.append(String(format: "--alpha-start=%.8f", cfg.alphaStart))
-                    args.append(String(format: "--alpha-end=%.8f", cfg.alphaEnd))
-                    args.append(String(format: "--step-size=%.8f", signedStep))
+                    args.append("--alpha-start=\(pf("%.8f", cfg.alphaStart))")
+                    args.append("--alpha-end=\(pf("%.8f", cfg.alphaEnd))")
+                    args.append("--step-size=\(pf("%.8f", signedStep))")
                 }
-                args.append(String(format: "--noise-level=%.6f", cfg.noiseLevel))
+                args.append("--noise-level=\(pf("%.6f", cfg.noiseLevel))")
                 if cfg.maxAvalanches > 0 { args.append("--max-avalanches=\(cfg.maxAvalanches)") }
                 if cfg.eigEvery > 0 { args.append("--eig-every=\(cfg.eigEvery)") }
                 if cfg.eigAtAvalanche { args.append("--eig-at-avalanche=1") }
                 if cfg.eigEvery > 0 || cfg.eigAtAvalanche {
                     args.append("--eig-modes=\(s.solverDefaults.eigModes)")
                     args.append("--eig-vectors=\(s.solverDefaults.eigVectors)")
+                }
+                if cfg.langevinStepsPerLoad > 0 {
+                    args.append("--langevin-steps-per-load=\(cfg.langevinStepsPerLoad)")
+                    args.append("--kbt=\(pf("%.6g", cfg.langevinKBT))")
+                    args.append("--langevin-dt=\(pf("%.6g", cfg.langevinDt))")
+                    args.append("--langevin-precond=\(cfg.langevinPreconditioner.rawValue)")
+                    args.append("--langevin-mala=\(cfg.langevinUseMALA ? 1 : 0)")
+                    args.append("--langevin-remesh-every=\(max(0, cfg.langevinRemeshEvery))")
                 }
 
                 let isPeriodicMicroOnly = !cfg.useCustomBCs && currentGeometry.enabled && spec.isPeriodicBase
@@ -234,19 +242,27 @@ public enum SchemeCompiler {
                 }
                 if useNegMode {
                     args.append("--alpha-start=0")
-                    args.append(String(format: "--alpha-end=%.8f", abs(cfg.stressEnd)))
-                    args.append(String(format: "--step-size=%.8f", magStep))
+                    args.append("--alpha-end=\(pf("%.8f", abs(cfg.stressEnd)))")
+                    args.append("--step-size=\(pf("%.8f", magStep))")
                 } else {
-                    args.append(String(format: "--alpha-start=%.8f", cfg.stressStart))
-                    args.append(String(format: "--alpha-end=%.8f", cfg.stressEnd))
-                    args.append(String(format: "--step-size=%.8f", signedStep))
+                    args.append("--alpha-start=\(pf("%.8f", cfg.stressStart))")
+                    args.append("--alpha-end=\(pf("%.8f", cfg.stressEnd))")
+                    args.append("--step-size=\(pf("%.8f", signedStep))")
                 }
-                args.append(String(format: "--noise-level=%.6f", cfg.noiseLevel))
+                args.append("--noise-level=\(pf("%.6f", cfg.noiseLevel))")
                 if cfg.eigEvery > 0 { args.append("--eig-every=\(cfg.eigEvery)") }
                 if cfg.eigAtAvalanche { args.append("--eig-at-avalanche=1") }
                 if cfg.eigEvery > 0 || cfg.eigAtAvalanche {
                     args.append("--eig-modes=\(s.solverDefaults.eigModes)")
                     args.append("--eig-vectors=\(s.solverDefaults.eigVectors)")
+                }
+                if cfg.langevinStepsPerLoad > 0 {
+                    args.append("--langevin-steps-per-load=\(cfg.langevinStepsPerLoad)")
+                    args.append("--kbt=\(pf("%.6g", cfg.langevinKBT))")
+                    args.append("--langevin-dt=\(pf("%.6g", cfg.langevinDt))")
+                    args.append("--langevin-precond=\(cfg.langevinPreconditioner.rawValue)")
+                    args.append("--langevin-mala=\(cfg.langevinUseMALA ? 1 : 0)")
+                    args.append("--langevin-remesh-every=\(max(0, cfg.langevinRemeshEvery))")
                 }
                 if cfg.useSpecimenTractions {
                     var g = currentGeometry
@@ -266,7 +282,7 @@ public enum SchemeCompiler {
                     args.append("--stress-control=\(cfg.preset)")
                     args.append("--relax-stress=\(cfg.relaxStressFirst ? 1 : 0)")
                     if abs(cfg.relaxStrain) > 1e-12 {
-                        args.append(String(format: "--relax-strain=%.6f", cfg.relaxStrain))
+                        args.append("--relax-strain=\(pf("%.6f", cfg.relaxStrain))")
                     }
                 }
                 appendCommonSolverFlags(&args)
@@ -311,7 +327,7 @@ public enum SchemeCompiler {
                 args.append("--geometry-json=\(geomPath.path)")
                 args.append("--alpha-start=0")
                 args.append("--alpha-end=1")
-                args.append(String(format: "--step-size=%.8f", 1.0 / Double(max(1, cfg.steps))))
+                args.append("--step-size=\(pf("%.8f", 1.0 / Double(max(1, cfg.steps))))")
                 args.append("--noise-level=0")
                 currentGeometry = g
                 appendCommonSolverFlags(&args)
@@ -392,6 +408,43 @@ public enum SchemeCompiler {
                 currentGeometry = g
                 appendCommonSolverFlags(&args)
 
+            case .thermalAnneal(let cfg):
+                args = ["\(spec.nx)", "\(effectiveNy)", "langevin", "\(spec.seed)", cfg.enableRemeshing ? "1" : "0"]
+                args.append("--mode=langevin")
+                args.append("--seed=\(spec.seed)")
+                args.append("--lattice=\(spec.latticeSymmetry.rawValue)")
+                args.append("--potential-mode=\(spec.potentialMode.rawValue)")
+                if spec.effectiveTriangularReference {
+                    args.append("--triangular-reference=1")
+                }
+                if spec.potentialMode == .zanzotto {
+                    args.append("--beta=\(pf("%.6f", spec.beta))")
+                    args.append("--K=\(pf("%.6f", spec.bulkK))")
+                }
+                if let chk = useUpstream {
+                    args.append("--init-from-checkpoint=\(chk)")
+                }
+                if currentGeometry.enabled {
+                    geomJSON = encodeGeometry(currentGeometry)
+                    args.append("--geometry-json=\(geomPath.path)")
+                }
+                args.append("--kbt=\(pf("%.6g", cfg.kBT))")
+                args.append("--langevin-dt=\(pf("%.6g", cfg.dt))")
+                args.append("--langevin-steps=\(max(0, cfg.numSteps))")
+                args.append("--langevin-precond=\(cfg.preconditioner.rawValue)")
+                args.append("--langevin-shift=\(pf("%.6g", cfg.precondShiftRel))")
+                args.append("--langevin-mala=\(cfg.useMALA ? 1 : 0)")
+                args.append("--langevin-remesh-every=\(max(0, cfg.remeshCheckEvery))")
+                args.append("--langevin-full-remesh-every=\(max(0, cfg.fullRemeshEvery))")
+                args.append("--langevin-log-every=\(max(1, cfg.logEvery))")
+                args.append("--langevin-vtk-every=\(compact ? 0 : max(0, cfg.saveVTKEvery))")
+                args.append("--langevin-quench-vtk=\(cfg.quenchSnapshots ? 1 : 0)")
+                args.append("--langevin-pre-relax=\(max(0, cfg.preRelaxPasses))")
+                args.append("--save-final-checkpoint=\(stage.handoff.saveFinalCheckpoint ? 1 : 0)")
+                if compact {
+                    args.append("--compact-output=1")
+                }
+
             case .gbEnergySweep:
                 args = ["--gb-sweep-orchestrated"]
 
@@ -399,9 +452,9 @@ public enum SchemeCompiler {
                 args = ["--stiffness-study", "--nx=\(spec.nx)", "--ny=\(effectiveNy)"]
                 args.append("--lattice=\(spec.latticeSymmetry.rawValue)")
                 args.append("--potential-mode=\(spec.potentialMode.rawValue)")
-                args.append(String(format: "--beta=%.6f", spec.beta))
-                args.append(String(format: "--K=%.6f", spec.bulkK))
-                args.append("--bc=\(currentGeometry.enabled ? "fixed" : spec.boundaryRegime.rawValue)")
+                args.append("--beta=\(pf("%.6f", spec.beta))")
+                args.append("--K=\(pf("%.6f", spec.bulkK))")
+                args.append("--bc=\((currentGeometry.enabled && !currentGeometry.microstructure.isPeriodic) ? "fixed" : spec.boundaryRegime.rawValue)")
                 if cfg.uniqueLevelsOnly { args.append("--unique-levels") }
                 if cfg.evaluateOnUpstreamCheckpoint, let chk = useUpstream {
                     args.append("--stiffness-from-checkpoint=\(chk)")
@@ -410,9 +463,9 @@ public enum SchemeCompiler {
                     if cfg.singleAlphaOnly {
                         args.append("--single-alpha=0")
                     } else {
-                        args.append(String(format: "--alpha-min=%.6f", cfg.alphaMin))
-                        args.append(String(format: "--alpha-max=%.6f", cfg.alphaMax))
-                        args.append(String(format: "--dalpha=%.6f", max(1e-5, cfg.dalpha)))
+                        args.append("--alpha-min=\(pf("%.6f", cfg.alphaMin))")
+                        args.append("--alpha-max=\(pf("%.6f", cfg.alphaMax))")
+                        args.append("--dalpha=\(pf("%.6f", max(1e-5, cfg.dalpha)))")
                     }
                 }
                 if currentGeometry.enabled {
@@ -427,13 +480,13 @@ public enum SchemeCompiler {
                 args = ["--acoustic-study"]
                 args.append("--lattice=\(spec.latticeSymmetry.rawValue)")
                 args.append("--potential-mode=\(spec.potentialMode.rawValue)")
-                args.append(String(format: "--beta=%.6f", spec.beta))
-                args.append(String(format: "--K=%.6f", spec.bulkK))
+                args.append("--beta=\(pf("%.6f", spec.beta))")
+                args.append("--K=\(pf("%.6f", spec.bulkK))")
                 args.append("--path-type=\(cfg.pathType)")
-                args.append(String(format: "--shear-theta=%.4f", cfg.shearThetaDeg))
-                args.append(String(format: "--alpha-min=%.6f", cfg.alphaMin))
-                args.append(String(format: "--alpha-max=%.6f", cfg.alphaMax))
-                args.append(String(format: "--dalpha=%.6f", max(1e-5, cfg.dalpha)))
+                args.append("--shear-theta=\(pf("%.4f", cfg.shearThetaDeg))")
+                args.append("--alpha-min=\(pf("%.6f", cfg.alphaMin))")
+                args.append("--alpha-max=\(pf("%.6f", cfg.alphaMax))")
+                args.append("--dalpha=\(pf("%.6f", max(1e-5, cfg.dalpha)))")
                 if cfg.onlyElasticConstants { args.append("--elastic-constants") }
                 args.append("--csv-output=energy_path.csv")
                 args.append("--dat-output=acoustic_study_results.dat")
@@ -571,6 +624,22 @@ public enum SchemeCompiler {
                     c.normalRatio = value
                     scheme.stages[idx].kind = .strainLoad(c)
                 }
+            case .stageKBT(let idx):
+                guard idx >= 0 && idx < scheme.stages.count else { continue }
+                switch scheme.stages[idx].kind {
+                case .thermalAnneal(var c): c.kBT = value; scheme.stages[idx].kind = .thermalAnneal(c)
+                case .strainLoad(var c): c.langevinKBT = value; scheme.stages[idx].kind = .strainLoad(c)
+                case .stressLoad(var c): c.langevinKBT = value; scheme.stages[idx].kind = .stressLoad(c)
+                default: break
+                }
+            case .stageLangevinSteps(let idx):
+                guard idx >= 0 && idx < scheme.stages.count else { continue }
+                if case .thermalAnneal(var c) = scheme.stages[idx].kind {
+                    c.numSteps = max(0, Int(value.rounded()))
+                    scheme.stages[idx].kind = .thermalAnneal(c)
+                }
+            case .subgrainWithHAGB:
+                scheme.specimen.geometry.microstructure.subgrain_with_hagb = (value >= 0.5)
             }
         }
     }

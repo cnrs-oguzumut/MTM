@@ -313,6 +313,12 @@ struct VTKSnapshotViewer: View {
             title: "Energy",
             candidates: ["cell:ElementEnergy", "point:NodalEnergy", "point:NodalEnergyDensity"],
             help: "Strain energy per element / node"
+        ),
+        QuickFieldSpec(
+            id: "orient",
+            title: "Orient θ",
+            candidates: ["cell:ElementLatticeOrientationDeg", "cell:ElementRotationAngleDeg", "point:NodalLatticeRotationDeg"],
+            help: "Local crystal lattice orientation angle θ (deg)"
         )
     ]
 

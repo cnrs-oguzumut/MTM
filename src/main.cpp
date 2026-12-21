@@ -187,9 +187,12 @@ int main(int argc, char** argv) {
     lsc.enable_remeshing = opts.enable_remeshing;
     lsc.pre_relax_passes = opts.langevin_pre_relax_passes;
     lsc.log_every = opts.langevin_log_every;
-    lsc.save_vtk_every = opts.save_vtk_every > 0 ? opts.save_vtk_every : 500;
+    lsc.save_vtk_every = (opts.langevin_vtk_every >= 0)
+        ? opts.langevin_vtk_every
+        : (opts.save_vtk_every > 0 ? opts.save_vtk_every : 500);
     lsc.quench_snapshots = opts.langevin_quench_vtk;
     lsc.compact_output = opts.compact_output;
+    lsc.save_final_checkpoint = opts.save_final_checkpoint;
     lsc.langevin = opts.langevin_options;
     lsc.langevin.seed = opts.seed;
     run_langevin_annealing_study(lsc);

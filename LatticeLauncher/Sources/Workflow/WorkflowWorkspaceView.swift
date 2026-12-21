@@ -120,7 +120,7 @@ public struct WorkflowWorkspaceView: View {
             guard selection == .specimen, let last = lastPushedGeometry, newGeom != last else { return }
             lastPushedGeometry = newGeom
             scheme.specimen.geometry = newGeom
-            let isPeriodicMicro = newGeom.microstructure.isPeriodicVoronoi || newGeom.microstructure.mode == .periodicDislocations
+            let isPeriodicMicro = newGeom.microstructure.isPeriodic
             if newGeom.enabled && !isPeriodicMicro && scheme.specimen.boundaryRegime == .periodic {
                 scheme.specimen.boundaryRegime = .finite
             } else if isPeriodicMicro && newGeom.enabled && scheme.specimen.boundaryRegime != .periodic {
@@ -494,7 +494,7 @@ public struct WorkflowWorkspaceView: View {
         legacyConfig.cslKy = sp.cslKy
         legacyConfig.boundaryCondition = sp.isPeriodicBase ? .periodic : .fixed
         var g = sp.geometry
-        let isPeriodicMicro = g.microstructure.isPeriodicVoronoi || g.microstructure.mode == .periodicDislocations
+        let isPeriodicMicro = g.microstructure.isPeriodic
         if sp.isPeriodicBase && !isPeriodicMicro {
             g.enabled = false
         }
@@ -580,7 +580,7 @@ public struct WorkflowWorkspaceView: View {
         previewManager.latticeSymmetry = legacyConfig.latticeSymmetry
         previewManager.potentialMode = legacyConfig.potentialMode
         previewManager.triangularReference = legacyConfig.triangularReference
-        previewManager.boundaryCondition = legacyConfig.geometryConfig.enabled ? .fixed : legacyConfig.boundaryCondition
+        previewManager.boundaryCondition = (legacyConfig.geometryConfig.enabled && !legacyConfig.geometryConfig.microstructure.isPeriodic) ? .fixed : legacyConfig.boundaryCondition
         previewManager.beta = legacyConfig.beta
         previewManager.bulkK = legacyConfig.bulkK
         previewManager.useRotation = legacyConfig.useRotation

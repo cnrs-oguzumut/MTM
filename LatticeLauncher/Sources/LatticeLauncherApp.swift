@@ -151,6 +151,10 @@ struct LatticeLauncherApp: App {
                     NotificationCenter.default.post(name: .showDocumentationCenter, object: DocumentationTopic.boundaryConditionsIndenter.rawValue)
                 }
                 
+                Button("Guide: Thermal Annealing, Langevin & Subgrains…") {
+                    NotificationCenter.default.post(name: .showDocumentationCenter, object: DocumentationTopic.thermalLangevin.rawValue)
+                }
+
                 Button("Glossary of Physical Symbols & Parameters…") {
                     NotificationCenter.default.post(name: .showDocumentationCenter, object: DocumentationTopic.parameterGlossary.rawValue)
                 }

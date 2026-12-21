@@ -431,6 +431,7 @@ public enum DocumentationTopic: String, CaseIterable, Identifiable {
     case grainBoundariesCSL = "grain_boundaries_csl"
     case boundaryConditionsIndenter = "bcs_and_indenter"
     case acousticAndStiffness = "acoustic_and_stiffness"
+    case thermalLangevin = "thermal_langevin"
     case parameterGlossary = "parameter_glossary"
     
     public static var dislocationsGuide: DocumentationTopic { .installingDislocations }
@@ -450,7 +451,8 @@ public enum DocumentationTopic: String, CaseIterable, Identifiable {
         case .grainBoundariesCSL: return "5. Bicrystals, Voronoi & CSL Rationalizer"
         case .boundaryConditionsIndenter: return "6. Stage Handoff, Mechanics BCs & Nanoindenter"
         case .acousticAndStiffness: return "7. Acoustic Tensor & Stiffness Spectrum K(α)"
-        case .parameterGlossary: return "8. Glossary of Physical Symbols & Parameters"
+        case .thermalLangevin: return "8. Thermal Annealing, Langevin & Subgrains"
+        case .parameterGlossary: return "9. Glossary of Physical Symbols & Parameters"
         }
     }
     
@@ -463,6 +465,7 @@ public enum DocumentationTopic: String, CaseIterable, Identifiable {
         case .grainBoundariesCSL: return "square.split.diagonal.2x2"
         case .boundaryConditionsIndenter: return "slider.horizontal.below.square.and.square.filled"
         case .acousticAndStiffness: return "waveform.path.ecg"
+        case .thermalLangevin: return "flame.fill"
         case .parameterGlossary: return "character.book.closed.fill"
         }
     }
@@ -1061,6 +1064,32 @@ public struct DocumentationCenterSheet: View {
                 ]
             )
             
+        case .thermalLangevin:
+            docSectionHeader("Thermal Annealing, Langevin & CSL Subgrain Networks", subtitle: "Overdamped Brownian dynamics, Laplacian preconditioning, and Hallberg et al. (2026) recovery")
+            docCard(
+                title: "Overdamped Langevin Dynamics (Exact FDT on PBC Torus)",
+                lines: [
+                    "• The Thermal Anneal stage integrates dx = −M∇E(x)dτ + √(2 k_B T M dτ) ξ on the 2N−2 center-of-mass-free periodic torus with inversion-safe step halving.",
+                    "• Laplacian Mobility M = d̄(L + λI)⁻¹ accelerates collective elastic relaxation by ~8× while strictly preserving the Boltzmann equilibrium distribution.",
+                    "• Enable 'L-BFGS Quench VTK & Metrics' to deep-copy and quench each snapshot before computing Burgers dislocation counts, |Δθ|, disorder fraction, and writing VTK files."
+                ]
+            )
+            docCard(
+                title: "Hallberg et al. (2026) CSL Subgrain Network",
+                lines: [
+                    "• Select Microstructure = 'Subgrains' to build a periodic Σ13 CSL framing band enclosing a hexagonal array of low-angle subgrains and interior rotated dislocation patches.",
+                    "• Toggle 'Include Σ13 HAGB Frame' ON (Fig. 1a) vs. OFF (Fig. 1b LAGB-only) for controlled comparisons with identical interior subgrains and patches.",
+                    "• Important: On triangular lattices with Zanzotto potential, use β = 3.5–4.0 (or Lennard-Jones Mode 1). Standard square β = −0.25 favors square symmetry during thermal annealing."
+                ]
+            )
+            docCard(
+                title: "Chaining & Concurrent Thermal Bursts",
+                lines: [
+                    "• Chain Strain Load → Thermal Anneal → Reload to model cold-work, thermal recovery, and subsequent yield stress; checkpoints/final.chk preserves exact box F_ext and triangulation.",
+                    "• Alternatively, open 'Thermal Assist (Langevin Burst)' inside any Strain Load or Stress Load stage to run N thermal steps after each mechanical increment."
+                ]
+            )
+
         case .parameterGlossary:
             docSectionHeader("Glossary of Physical Symbols & Parameters", subtitle: "Quick reference for all symbols used across the interface")
             docCard(

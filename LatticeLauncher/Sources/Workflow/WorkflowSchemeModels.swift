@@ -228,6 +228,7 @@ public enum WorkflowStageKind: Codable, Equatable {
     case staircaseShift(ShiftStageConfig)
     case volterraPeierls(VolterraStageConfig)
     case geometrySurgery(SurgeryStageConfig)
+    case thermalAnneal(LangevinAnnealStageConfig)
     case gbEnergySweep(GBSweepStageConfig)
     case stiffnessSpectrum(StiffnessStageConfig)
     case acousticStudy(AcousticStageConfig)
@@ -241,6 +242,7 @@ public enum WorkflowStageKind: Codable, Equatable {
         case .staircaseShift: return "Staircase Shift"
         case .volterraPeierls: return "Volterra / Peierls"
         case .geometrySurgery: return "Geometry Surgery"
+        case .thermalAnneal: return "Thermal Anneal (Langevin)"
         case .gbEnergySweep: return "GB Energy Sweep γ_GB(Δθ)"
         case .stiffnessSpectrum: return "Stiffness Eigenmodes"
         case .acousticStudy: return "Acoustic Stability"
@@ -256,6 +258,7 @@ public enum WorkflowStageKind: Codable, Equatable {
         case .staircaseShift: return "stairs"
         case .volterraPeierls: return "circle.dotted"
         case .geometrySurgery: return "scissors"
+        case .thermalAnneal: return "flame.fill"
         case .gbEnergySweep: return "chart.xyaxis.line"
         case .stiffnessSpectrum: return "point.3.filled.connected.trianglepath.dotted"
         case .acousticStudy: return "waveform.path.ecg"
@@ -271,6 +274,7 @@ public enum WorkflowStageKind: Codable, Equatable {
         case .staircaseShift: return "shift"
         case .volterraPeierls: return "peierls"
         case .geometrySurgery: return "surgery"
+        case .thermalAnneal: return "anneal"
         case .gbEnergySweep: return "gb_sweep"
         case .stiffnessSpectrum: return "stiffness"
         case .acousticStudy: return "acoustic"
@@ -311,6 +315,8 @@ public enum WorkflowStageKind: Codable, Equatable {
             return WorkflowStage(name: "Volterra / Peierls", kind: .volterraPeierls(VolterraStageConfig()))
         case "surgery":
             return WorkflowStage(name: "Recarve Cutout", kind: .geometrySurgery(SurgeryStageConfig()))
+        case "anneal":
+            return WorkflowStage(name: "Thermal Anneal (Langevin)", kind: .thermalAnneal(LangevinAnnealStageConfig()))
         case "gb_sweep":
             return WorkflowStage(name: "GB Energy Sweep", kind: .gbEnergySweep(GBSweepStageConfig()))
         case "stiffness":
@@ -345,6 +351,86 @@ public struct RelaxStageConfig: Codable, Equatable {
     }
 }
 
+public enum LangevinPrecondMode: String, Codable, CaseIterable, Identifiable {
+    case laplacian = "laplacian"
+    case none = "none"
+
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .laplacian: return "Laplacian (Preconditioned)"
+        case .none: return "Plain (Identity M = I)"
+        }
+    }
+}
+
+public struct LangevinAnnealStageConfig: Codable, Equatable {
+    public var kBT: Double = 0.05
+    public var dt: Double = 0.002
+    public var numSteps: Int = 5000
+    public var preconditioner: LangevinPrecondMode = .laplacian
+    public var precondShiftRel: Double = 1e-4
+    public var useMALA: Bool = false
+    public var enableRemeshing: Bool = true
+    public var remeshCheckEvery: Int = 10
+    public var fullRemeshEvery: Int = 500
+    public var preRelaxPasses: Int = 5
+    public var logEvery: Int = 50
+    public var saveVTKEvery: Int = 500
+    public var quenchSnapshots: Bool = true
+
+    public var estimatedTau: Double {
+        Double(max(0, numSteps)) * max(0.0, dt)
+    }
+
+    public init(
+        kBT: Double = 0.05,
+        dt: Double = 0.002,
+        numSteps: Int = 5000,
+        preconditioner: LangevinPrecondMode = .laplacian,
+        precondShiftRel: Double = 1e-4,
+        useMALA: Bool = false,
+        enableRemeshing: Bool = true,
+        remeshCheckEvery: Int = 10,
+        fullRemeshEvery: Int = 500,
+        preRelaxPasses: Int = 5,
+        logEvery: Int = 50,
+        saveVTKEvery: Int = 500,
+        quenchSnapshots: Bool = true
+    ) {
+        self.kBT = kBT
+        self.dt = dt
+        self.numSteps = numSteps
+        self.preconditioner = preconditioner
+        self.precondShiftRel = precondShiftRel
+        self.useMALA = useMALA
+        self.enableRemeshing = enableRemeshing
+        self.remeshCheckEvery = remeshCheckEvery
+        self.fullRemeshEvery = fullRemeshEvery
+        self.preRelaxPasses = preRelaxPasses
+        self.logEvery = logEvery
+        self.saveVTKEvery = saveVTKEvery
+        self.quenchSnapshots = quenchSnapshots
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kBT = try c.decodeIfPresent(Double.self, forKey: .kBT) ?? 0.05
+        dt = try c.decodeIfPresent(Double.self, forKey: .dt) ?? 0.002
+        numSteps = try c.decodeIfPresent(Int.self, forKey: .numSteps) ?? 5000
+        preconditioner = try c.decodeIfPresent(LangevinPrecondMode.self, forKey: .preconditioner) ?? .laplacian
+        precondShiftRel = try c.decodeIfPresent(Double.self, forKey: .precondShiftRel) ?? 1e-4
+        useMALA = try c.decodeIfPresent(Bool.self, forKey: .useMALA) ?? false
+        enableRemeshing = try c.decodeIfPresent(Bool.self, forKey: .enableRemeshing) ?? true
+        remeshCheckEvery = try c.decodeIfPresent(Int.self, forKey: .remeshCheckEvery) ?? 10
+        fullRemeshEvery = try c.decodeIfPresent(Int.self, forKey: .fullRemeshEvery) ?? 500
+        preRelaxPasses = try c.decodeIfPresent(Int.self, forKey: .preRelaxPasses) ?? 5
+        logEvery = try c.decodeIfPresent(Int.self, forKey: .logEvery) ?? 50
+        saveVTKEvery = try c.decodeIfPresent(Int.self, forKey: .saveVTKEvery) ?? 500
+        quenchSnapshots = try c.decodeIfPresent(Bool.self, forKey: .quenchSnapshots) ?? true
+    }
+}
+
 public struct StrainLoadStageConfig: Codable, Equatable {
     public var alphaStart: Double = 0.0
     public var alphaEnd: Double = 0.20
@@ -359,6 +445,12 @@ public struct StrainLoadStageConfig: Codable, Equatable {
     public var boundaryRules: [BoundaryZoneRuleModel] = []
     public var eigEvery: Int = 0
     public var eigAtAvalanche: Bool = false
+    public var langevinStepsPerLoad: Int = 0
+    public var langevinKBT: Double = 0.05
+    public var langevinDt: Double = 0.002
+    public var langevinPreconditioner: LangevinPrecondMode = .laplacian
+    public var langevinUseMALA: Bool = false
+    public var langevinRemeshEvery: Int = 10
 
     public init(
         alphaStart: Double = 0.0,
@@ -373,7 +465,13 @@ public struct StrainLoadStageConfig: Codable, Equatable {
         primaryStressComponent: String = "auto",
         boundaryRules: [BoundaryZoneRuleModel] = [],
         eigEvery: Int = 0,
-        eigAtAvalanche: Bool = false
+        eigAtAvalanche: Bool = false,
+        langevinStepsPerLoad: Int = 0,
+        langevinKBT: Double = 0.05,
+        langevinDt: Double = 0.002,
+        langevinPreconditioner: LangevinPrecondMode = .laplacian,
+        langevinUseMALA: Bool = false,
+        langevinRemeshEvery: Int = 10
     ) {
         self.alphaStart = alphaStart
         self.alphaEnd = alphaEnd
@@ -388,6 +486,35 @@ public struct StrainLoadStageConfig: Codable, Equatable {
         self.boundaryRules = boundaryRules
         self.eigEvery = eigEvery
         self.eigAtAvalanche = eigAtAvalanche
+        self.langevinStepsPerLoad = langevinStepsPerLoad
+        self.langevinKBT = langevinKBT
+        self.langevinDt = langevinDt
+        self.langevinPreconditioner = langevinPreconditioner
+        self.langevinUseMALA = langevinUseMALA
+        self.langevinRemeshEvery = langevinRemeshEvery
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        alphaStart = try c.decodeIfPresent(Double.self, forKey: .alphaStart) ?? 0.0
+        alphaEnd = try c.decodeIfPresent(Double.self, forKey: .alphaEnd) ?? 0.20
+        stepSize = try c.decodeIfPresent(Double.self, forKey: .stepSize) ?? 0.002
+        enableRemeshing = try c.decodeIfPresent(Bool.self, forKey: .enableRemeshing) ?? true
+        noiseLevel = try c.decodeIfPresent(Double.self, forKey: .noiseLevel) ?? 0.04
+        maxAvalanches = try c.decodeIfPresent(Int.self, forKey: .maxAvalanches) ?? 0
+        useCustomBCs = try c.decodeIfPresent(Bool.self, forKey: .useCustomBCs) ?? false
+        affineMode = try c.decodeIfPresent(String.self, forKey: .affineMode) ?? "simple_shear_x"
+        normalRatio = try c.decodeIfPresent(Double.self, forKey: .normalRatio) ?? 0.0
+        primaryStressComponent = try c.decodeIfPresent(String.self, forKey: .primaryStressComponent) ?? "auto"
+        boundaryRules = try c.decodeIfPresent([BoundaryZoneRuleModel].self, forKey: .boundaryRules) ?? []
+        eigEvery = try c.decodeIfPresent(Int.self, forKey: .eigEvery) ?? 0
+        eigAtAvalanche = try c.decodeIfPresent(Bool.self, forKey: .eigAtAvalanche) ?? false
+        langevinStepsPerLoad = try c.decodeIfPresent(Int.self, forKey: .langevinStepsPerLoad) ?? 0
+        langevinKBT = try c.decodeIfPresent(Double.self, forKey: .langevinKBT) ?? 0.05
+        langevinDt = try c.decodeIfPresent(Double.self, forKey: .langevinDt) ?? 0.002
+        langevinPreconditioner = try c.decodeIfPresent(LangevinPrecondMode.self, forKey: .langevinPreconditioner) ?? .laplacian
+        langevinUseMALA = try c.decodeIfPresent(Bool.self, forKey: .langevinUseMALA) ?? false
+        langevinRemeshEvery = try c.decodeIfPresent(Int.self, forKey: .langevinRemeshEvery) ?? 10
     }
 }
 
@@ -404,6 +531,12 @@ public struct StressLoadStageConfig: Codable, Equatable {
     public var boundaryRules: [BoundaryZoneRuleModel] = []
     public var eigEvery: Int = 0
     public var eigAtAvalanche: Bool = false
+    public var langevinStepsPerLoad: Int = 0
+    public var langevinKBT: Double = 0.05
+    public var langevinDt: Double = 0.002
+    public var langevinPreconditioner: LangevinPrecondMode = .laplacian
+    public var langevinUseMALA: Bool = false
+    public var langevinRemeshEvery: Int = 10
 
     public init(
         preset: String = "shear",
@@ -417,7 +550,13 @@ public struct StressLoadStageConfig: Codable, Equatable {
         useSpecimenTractions: Bool = false,
         boundaryRules: [BoundaryZoneRuleModel] = [],
         eigEvery: Int = 0,
-        eigAtAvalanche: Bool = false
+        eigAtAvalanche: Bool = false,
+        langevinStepsPerLoad: Int = 0,
+        langevinKBT: Double = 0.05,
+        langevinDt: Double = 0.002,
+        langevinPreconditioner: LangevinPrecondMode = .laplacian,
+        langevinUseMALA: Bool = false,
+        langevinRemeshEvery: Int = 10
     ) {
         self.preset = preset
         self.relaxStressFirst = relaxStressFirst
@@ -431,6 +570,12 @@ public struct StressLoadStageConfig: Codable, Equatable {
         self.boundaryRules = boundaryRules
         self.eigEvery = eigEvery
         self.eigAtAvalanche = eigAtAvalanche
+        self.langevinStepsPerLoad = langevinStepsPerLoad
+        self.langevinKBT = langevinKBT
+        self.langevinDt = langevinDt
+        self.langevinPreconditioner = langevinPreconditioner
+        self.langevinUseMALA = langevinUseMALA
+        self.langevinRemeshEvery = langevinRemeshEvery
     }
 
     public init(from decoder: Decoder) throws {
@@ -447,6 +592,12 @@ public struct StressLoadStageConfig: Codable, Equatable {
         boundaryRules = try c.decodeIfPresent([BoundaryZoneRuleModel].self, forKey: .boundaryRules) ?? []
         eigEvery = try c.decodeIfPresent(Int.self, forKey: .eigEvery) ?? 0
         eigAtAvalanche = try c.decodeIfPresent(Bool.self, forKey: .eigAtAvalanche) ?? false
+        langevinStepsPerLoad = try c.decodeIfPresent(Int.self, forKey: .langevinStepsPerLoad) ?? 0
+        langevinKBT = try c.decodeIfPresent(Double.self, forKey: .langevinKBT) ?? 0.05
+        langevinDt = try c.decodeIfPresent(Double.self, forKey: .langevinDt) ?? 0.002
+        langevinPreconditioner = try c.decodeIfPresent(LangevinPrecondMode.self, forKey: .langevinPreconditioner) ?? .laplacian
+        langevinUseMALA = try c.decodeIfPresent(Bool.self, forKey: .langevinUseMALA) ?? false
+        langevinRemeshEvery = try c.decodeIfPresent(Int.self, forKey: .langevinRemeshEvery) ?? 10
     }
 }
 
@@ -799,6 +950,8 @@ public struct AcousticStageConfig: Codable, Equatable {
 
 public enum ValidationQuickFix: Equatable {
     case switchToFiniteSpecimen
+    case switchToPeriodicSpecimen
+    case setTriangularZanzottoBeta
     case enableSpecimenTractions(stageID: UUID)
 }
 
@@ -883,6 +1036,13 @@ public enum StageValidationEngine {
                     ))
                 }
                 if cfg.useCustomBCs { hasFiniteBCs = true }
+                if cfg.langevinStepsPerLoad > 0 && (cfg.langevinKBT < 0 || cfg.langevinDt <= 0) {
+                    issues.append(StageValidationIssue(
+                        stageID: stage.id, severity: .error,
+                        message: "Thermal assist requires k_B T ≥ 0 and Δτ > 0.",
+                        suggestion: "Fix k_B T and Step Δτ inside Thermal Assist."
+                    ))
+                }
             case .stressLoad(let cfg):
                 if abs(cfg.stressStep) < 1e-12 {
                     issues.append(StageValidationIssue(
@@ -909,6 +1069,46 @@ public enum StageValidationEngine {
                             suggestion: "Add a Prescribed Traction or Rigid Force Grip boundary rule."
                         ))
                     }
+                }
+                if cfg.langevinStepsPerLoad > 0 && (cfg.langevinKBT < 0 || cfg.langevinDt <= 0) {
+                    issues.append(StageValidationIssue(
+                        stageID: stage.id, severity: .error,
+                        message: "Thermal assist requires k_B T ≥ 0 and Δτ > 0.",
+                        suggestion: "Fix k_B T and Step Δτ inside Thermal Assist."
+                    ))
+                }
+            case .thermalAnneal(let cfg):
+                if cfg.kBT < 0 || cfg.dt <= 0 || cfg.numSteps < 0 || cfg.logEvery < 1 {
+                    issues.append(StageValidationIssue(
+                        stageID: stage.id, severity: .error,
+                        message: "Thermal Anneal requires k_B T ≥ 0, Δτ > 0, steps ≥ 0, and log interval ≥ 1.",
+                        suggestion: "Use e.g. k_B T = 0.05, Δτ = 0.002, steps = 5000, log every 50."
+                    ))
+                }
+                if cfg.useMALA && cfg.dt > 0.001 {
+                    issues.append(StageValidationIssue(
+                        stageID: stage.id, severity: .warning,
+                        message: "Large Δτ (\(DoubleField.formatDecimal(cfg.dt))) may reduce MALA acceptance.",
+                        suggestion: "Use Δτ ≤ 0.0005–0.001 when Exact MALA is enabled."
+                    ))
+                }
+                if !scheme.specimen.isPeriodicBase && !scheme.specimen.geometry.microstructure.isPeriodic {
+                    issues.append(StageValidationIssue(
+                        stageID: stage.id, severity: .warning,
+                        message: "Thermal Anneal (Langevin) runs on the periodic torus (T²).",
+                        suggestion: "Switch Initial Specimen Base Regime to Periodic Box (PBC).",
+                        quickFix: .switchToPeriodicSpecimen
+                    ))
+                }
+                if scheme.specimen.latticeSymmetry == .triangular &&
+                    scheme.specimen.potentialMode == .zanzotto &&
+                    scheme.specimen.beta < 0.5 {
+                    issues.append(StageValidationIssue(
+                        stageID: stage.id, severity: .warning,
+                        message: "Zanzotto β = \(DoubleField.formatDecimal(scheme.specimen.beta)) favors a square crystal over triangular during thermal annealing.",
+                        suggestion: "Use β = 3.5 (true triangular ground state) or Lennard-Jones Mode 1.",
+                        quickFix: .setTriangularZanzottoBeta
+                    ))
                 }
             case .staircaseShift(let cfg):
                 if cfg.amplitude <= 0 {
